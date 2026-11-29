@@ -1,19 +1,19 @@
 const defaults = {
-  worker: '', uuid: '', protocol: 'vless', path: '/?ed=2560', port: 443,
-  nodes: '', tls: true, fingerprint: 'chrome'
+  worker: '', host: '', name: 'AM Tunnel', uuid: '', protocol: 'vless',
+  path: '/?ed=2560', port: 443, nodes: '', tls: true, fingerprint: 'chrome'
 };
 
 const form = document.querySelector('#config-form');
-const fields = Object.fromEntries(['worker', 'uuid', 'protocol', 'path', 'port', 'nodes', 'tls', 'fingerprint'].map(id => [id, document.getElementById(id)]));
+const fields = Object.fromEntries(['worker', 'host', 'name', 'uuid', 'protocol', 'path', 'port', 'nodes', 'tls', 'fingerprint'].map(id => [id, document.getElementById(id)]));
 const results = document.querySelector('#results');
-const output = document.querySelector('#output');
+const outputGrid = document.querySelector('#output-grid');
 const message = document.querySelector('#form-message');
 let generated = null;
-let activeFormat = 'links';
 
 function readConfig() {
   return {
-    worker: fields.worker.value.trim(), uuid: fields.uuid.value.trim(),
+    worker: fields.worker.value.trim(), host: fields.host.value.trim(), name: fields.name.value.trim() || defaults.name,
+    uuid: fields.uuid.value.trim(),
     protocol: fields.protocol.value, path: fields.path.value.trim(),
     port: Number(fields.port.value), nodes: fields.nodes.value,
     tls: fields.tls.checked, fingerprint: fields.fingerprint.value
@@ -41,7 +41,7 @@ function parseNodes(text, defaultPort) {
     const server = match[1].replace(/^\[|\]$/g, '');
     const port = Number(match[2] || defaultPort);
     if (!server || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`第 ${index + 1} 行端口无效。`);
-    const name = label || `AM Tunnel ${index + 1}`;
+    const name = label || `${fields.name.value.trim() || defaults.name} ${index + 1}`;
     return { server, port, name };
   });
 }
@@ -106,18 +106,55 @@ function buildSingbox(config, host, nodes) {
   return JSON.stringify({ log: { level: 'info' }, outbounds, route: { final: nodes[0].name } }, null, 2);
 }
 
-function renderFormat(format = activeFormat) {
+function base64Utf8(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function renderOutputs() {
   if (!generated) return;
-  activeFormat = format;
-  const renderers = { links: buildLinks, clash: buildClash, singbox: buildSingbox };
-  output.textContent = renderers[format](generated.config, generated.host, generated.nodes);
-  const labels = { links: 'VLESS / Trojan 分享链接', clash: 'Clash / Mihomo YAML', singbox: 'Sing-box JSON' };
-  document.querySelector('#output-label').textContent = labels[format];
-  document.querySelectorAll('.tab').forEach(tab => {
-    const selected = tab.dataset.format === format;
-    tab.classList.toggle('active', selected);
-    tab.setAttribute('aria-selected', String(selected));
-  });
+  const outputs = [
+    { id: 'links', title: '节点链接', hint: '分享链接 · 每行一个节点', extension: 'txt', value: buildLinks(generated.config, generated.host, generated.nodes) },
+    { id: 'base64', title: 'Base64 订阅', hint: '适用于支持 Base64 订阅的客户端', extension: 'txt', value: base64Utf8(buildLinks(generated.config, generated.host, generated.nodes)) },
+    { id: 'clash', title: 'Clash / Mihomo', hint: 'YAML 配置文件', extension: 'yaml', value: buildClash(generated.config, generated.host, generated.nodes) },
+    { id: 'singbox', title: 'Sing-box', hint: 'JSON 配置文件', extension: 'json', value: buildSingbox(generated.config, generated.host, generated.nodes) }
+  ];
+  outputGrid.replaceChildren();
+  for (const item of outputs) {
+    const card = document.createElement('article');
+    card.className = 'output-card';
+    const heading = document.createElement('div');
+    heading.className = 'output-card-heading';
+    const title = document.createElement('div');
+    title.innerHTML = `<b>${item.title}</b><small>${item.hint}</small>`;
+    const actions = document.createElement('div');
+    actions.className = 'output-actions';
+    const copy = document.createElement('button');
+    copy.className = 'button button-quiet';
+    copy.type = 'button';
+    copy.textContent = '复制';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(item.value);
+        copy.textContent = '已复制';
+        setTimeout(() => { copy.textContent = '复制'; }, 1400);
+      } catch { message.textContent = '复制失败，请选中内容后手动复制。'; }
+    });
+    const download = document.createElement('button');
+    download.className = 'button button-quiet';
+    download.type = 'button';
+    download.textContent = '下载';
+    download.addEventListener('click', () => downloadText(`am-tunnel-${item.id}.${item.extension}`, item.value, item.id === 'singbox' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8'));
+    actions.append(copy, download);
+    heading.append(title, actions);
+    const content = document.createElement('pre');
+    content.textContent = item.value;
+    content.tabIndex = 0;
+    card.append(heading, content);
+    outputGrid.append(card);
+  }
 }
 
 form.addEventListener('submit', event => {
@@ -128,13 +165,15 @@ form.addEventListener('submit', event => {
     if (!['http:', 'https:'].includes(workerUrl.protocol) || workerUrl.username || workerUrl.password) throw new Error('Worker 域名请填写有效的 http(s) 地址。');
     if (workerUrl.pathname !== '/' || workerUrl.search || workerUrl.hash) throw new Error('Worker 域名只填写域名来源，不要附加路径或查询参数。');
     if (!config.uuid) throw new Error('请填写 UUID。');
+    const host = config.host || workerUrl.hostname;
+    if (/\s|[/?#@]/.test(host)) throw new Error('HOST / SNI 请填写域名或 IP，不要包含协议、路径或端口。');
     if (!config.path.startsWith('/')) throw new Error('WebSocket 路径必须以 / 开头。');
     if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error('端口必须在 1 到 65535 之间。');
-    config.path = tunnelPath(config.path, config.protocol, workerUrl.hostname);
-    generated = { config, host: workerUrl.hostname, nodes: parseNodes(config.nodes, config.port) };
+    config.path = tunnelPath(config.path, config.protocol, host);
+    generated = { config, host, nodes: parseNodes(config.nodes, config.port) };
     document.querySelector('#node-count').textContent = `${generated.nodes.length} NODES`;
     results.hidden = false;
-    renderFormat(activeFormat);
+    renderOutputs();
     message.textContent = '已在本地生成配置。';
     results.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
@@ -145,16 +184,6 @@ form.addEventListener('submit', event => {
 
 form.addEventListener('input', () => message.classList.remove('error'));
 form.addEventListener('change', () => message.classList.remove('error'));
-document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => renderFormat(tab.dataset.format)));
-
-document.querySelector('#copy-button').addEventListener('click', async event => {
-  const button = event.currentTarget;
-  try {
-    await navigator.clipboard.writeText(output.textContent);
-    button.textContent = '已复制';
-    setTimeout(() => { button.textContent = '复制'; }, 1400);
-  } catch { message.textContent = '复制失败，请选中内容后手动复制。'; }
-});
 
 function downloadText(name, content, type) {
   const blob = new Blob([content], { type });
@@ -164,14 +193,15 @@ function downloadText(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-document.querySelector('#download-button').addEventListener('click', () => {
-  if (!generated) return;
-  const extension = { links: 'txt', clash: 'yaml', singbox: 'json' }[activeFormat];
-  downloadText(`am-tunnel-${activeFormat}.${extension}`, output.textContent, 'text/plain;charset=utf-8');
-});
-
 document.querySelector('#export-button').addEventListener('click', () => {
   downloadText('am-tunnel-config.json', `${JSON.stringify(readConfig(), null, 2)}\n`, 'application/json;charset=utf-8');
+});
+
+document.querySelector('#reset-button').addEventListener('click', () => {
+  applyConfig(defaults);
+  generated = null;
+  results.hidden = true;
+  message.textContent = '已恢复初始设置。';
 });
 
 const importFile = document.querySelector('#import-file');

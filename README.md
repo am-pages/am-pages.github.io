@@ -8,9 +8,9 @@
 
 ## 使用
 
-1. 填写 Worker 域名、Worker 使用的 UUID、节点协议和一个或多个节点地址。
+1. 填写 Worker 入口域名、HOST/SNI、Worker 使用的 UUID、节点协议和一个或多个节点地址。HOST/SNI 留空时使用 Worker 入口域名。
 2. 确认 TLS、WebSocket 路径和客户端指纹与 Worker 及客户端设置一致。
-3. 生成 VLESS/Trojan 分享链接、Clash/Mihomo YAML 或 Sing-box JSON，复制或下载后导入客户端。
+3. 同时生成 VLESS/Trojan 节点链接、Base64 订阅、Clash/Mihomo YAML 和 Sing-box JSON；每种输出都可以单独复制或下载。
 4. 使用“导出 JSON”保存工作台输入；之后可通过“导入 JSON”恢复。
 
 节点地址每行一个，格式为 `address[:port][#备注]`。省略端口时使用表单中的默认端口。UUID、Worker 地址及节点参数只在当前浏览器内处理；页面不会将配置上传到服务端或保存到浏览器存储。

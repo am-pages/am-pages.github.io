@@ -29,23 +29,29 @@
           <div class="file-actions">
             <button class="button button-quiet" id="import-button" type="button">导入 JSON</button>
             <button class="button button-quiet" id="export-button" type="button">导出 JSON</button>
+          <button class="button button-quiet" id="reset-button" type="button">重置</button>
             <input id="import-file" type="file" accept="application/json,.json" hidden>
           </div>
         </div>
 
         <form id="config-form">
           <div class="field-grid">
-            <label class="field field-wide"><span>Worker 域名 <i>必填</i></span><input id="worker" name="worker" type="url" placeholder="https://tunnel.example.com" autocomplete="url" required><small>用于 WebSocket Host、TLS SNI 和隧道路径。</small></label>
+            <label class="field"><span>Worker 入口域名 <i>必填</i></span><input id="worker" name="worker" type="url" placeholder="https://tunnel.example.com" autocomplete="url" required><small>作为客户端连接使用的域名。</small></label>
+            <label class="field"><span>订阅名称</span><input id="name" name="name" type="text" value="AM Tunnel" placeholder="AM Tunnel"><small>用于没有单独备注的节点。</small></label>
+            <label class="field"><span>HOST / SNI</span><input id="host" name="host" type="text" placeholder="默认使用 Worker 域名"><small>WebSocket Host 与 TLS SNI；留空时使用 Worker 域名。</small></label>
             <label class="field"><span>UUID <i>必填</i></span><input id="uuid" name="uuid" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" required></label>
             <label class="field"><span>节点协议</span><select id="protocol" name="protocol"><option value="vless">VLESS</option><option value="trojan">Trojan</option></select></label>
-            <label class="field"><span>WebSocket 路径</span><input id="path" name="path" type="text" value="/?ed=2560" placeholder="/?ed=2560"><small>普通自定义域名使用 <code>/?ed=2560</code>。</small></label>
-            <label class="field"><span>端口</span><input id="port" name="port" type="number" min="1" max="65535" value="443" required></label>
+            <label class="field"><span>默认端口</span><input id="port" name="port" type="number" min="1" max="65535" value="443" required></label>
             <label class="field field-wide"><span>节点地址 <i>必填</i></span><textarea id="nodes" name="nodes" rows="5" placeholder="每行一个地址，可写 address:port#备注\n104.16.0.1#Cloudflare A\n104.17.0.1:8443#Cloudflare B" required></textarea><small>支持 IPv4、域名、IPv6（IPv6 请用方括号），端口可省略；每行可用 <code>#</code> 添加备注。</small></label>
           </div>
-          <div class="options-row">
-            <label class="check-field"><input id="tls" name="tls" type="checkbox" checked><span><b>TLS</b><small>使用 TLS 加密连接</small></span></label>
-            <label class="field fingerprint-field"><span>客户端指纹</span><select id="fingerprint" name="fingerprint"><option value="chrome">Chrome</option><option value="randomized">Randomized</option><option value="firefox">Firefox</option><option value="safari">Safari</option></select></label>
-          </div>
+          <details class="advanced-settings">
+            <summary>高级连接参数 <span>WebSocket · TLS · 指纹</span></summary>
+            <div class="advanced-grid">
+              <label class="field"><span>WebSocket 路径</span><input id="path" name="path" type="text" value="/?ed=2560" placeholder="/?ed=2560"><small>生成时自动附加所选协议参数。</small></label>
+              <label class="check-field"><input id="tls" name="tls" type="checkbox" checked><span><b>TLS</b><small>使用 TLS 加密连接</small></span></label>
+              <label class="field fingerprint-field"><span>客户端指纹</span><select id="fingerprint" name="fingerprint"><option value="chrome">Chrome</option><option value="randomized">Randomized</option><option value="firefox">Firefox</option><option value="safari">Safari</option></select></label>
+            </div>
+          </details>
           <div class="form-footer"><span id="form-message" role="status">参数仅在当前浏览器中处理。</span><button class="button button-primary" type="submit">生成节点配置 <span aria-hidden="true">↗</span></button></div>
         </form>
       </section>
@@ -62,11 +68,9 @@
     </div>
 
     <section class="panel results-panel" id="results" hidden aria-labelledby="results-title">
-      <div class="panel-heading result-heading"><div><div class="step">02 <span>GENERATED OUTPUT</span></div><h2 id="results-title">生成结果 <span id="node-count" class="count"></span></h2></div><button class="button button-quiet" id="download-button" type="button">下载配置</button></div>
-      <div class="tabs" role="tablist" aria-label="配置格式"><button class="tab active" type="button" role="tab" aria-selected="true" data-format="links">节点链接</button><button class="tab" type="button" role="tab" aria-selected="false" data-format="clash">Clash / Mihomo</button><button class="tab" type="button" role="tab" aria-selected="false" data-format="singbox">Sing-box</button></div>
-      <div class="output-toolbar"><span id="output-label">VLESS / Trojan 分享链接</span><button class="button button-quiet" id="copy-button" type="button">复制</button></div>
-      <pre id="output" tabindex="0"></pre>
-      <p class="output-footnote">配置由本页在浏览器内生成。使用前请确认 UUID、Worker 域名、TLS 和路径与 Worker 设置一致。</p>
+      <div class="panel-heading result-heading"><div><div class="step">02 <span>GENERATED OUTPUT</span></div><h2 id="results-title">节点与订阅输出 <span id="node-count" class="count"></span></h2></div></div>
+      <div class="output-grid" id="output-grid"></div>
+      <p class="output-footnote">结果在浏览器内生成。Base64 订阅是节点链接的编码文本；Clash/Mihomo 与 Sing-box 输出为客户端配置文件。</p>
     </section>
 
     <footer><span>AM TUNNEL CONFIG WORKBENCH</span><span>GitHub Pages · Static frontend</span></footer>
