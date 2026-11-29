@@ -1,14 +1,16 @@
 const defaults = {
   worker: '', host: '', name: 'AM Tunnel', uuid: '', protocol: 'vless',
-  path: '/?ed=2560', port: 443, nodes: '', tls: true, fingerprint: 'chrome'
+  path: '/?ed=2560', port: 443, nodes: '', tls: true, fingerprint: 'chrome',
+  converterUrl: '', converterTarget: 'clash', converterConfig: ''
 };
 
 const form = document.querySelector('#config-form');
-const fields = Object.fromEntries(['worker', 'host', 'name', 'uuid', 'protocol', 'path', 'port', 'nodes', 'tls', 'fingerprint'].map(id => [id, document.getElementById(id)]));
+const fields = Object.fromEntries(['worker', 'host', 'name', 'uuid', 'protocol', 'path', 'port', 'nodes', 'tls', 'fingerprint', 'converter-url', 'converter-target', 'converter-config'].map(id => [id, document.getElementById(id)]));
 const results = document.querySelector('#results');
 const outputGrid = document.querySelector('#output-grid');
 const message = document.querySelector('#form-message');
 let generated = null;
+let conversionUrl = '';
 
 function readConfig() {
   return {
@@ -16,15 +18,19 @@ function readConfig() {
     uuid: fields.uuid.value.trim(),
     protocol: fields.protocol.value, path: fields.path.value.trim(),
     port: Number(fields.port.value), nodes: fields.nodes.value,
-    tls: fields.tls.checked, fingerprint: fields.fingerprint.value
+    tls: fields.tls.checked, fingerprint: fields.fingerprint.value,
+    converterUrl: fields['converter-url'].value.trim(),
+    converterTarget: fields['converter-target'].value,
+    converterConfig: fields['converter-config'].value.trim()
   };
 }
 
 function applyConfig(config) {
   for (const [key, value] of Object.entries(config)) {
-    if (!(key in fields) || value === undefined || value === null) continue;
-    if (key === 'tls') fields.tls.checked = Boolean(value);
-    else fields[key].value = String(value);
+    const id = ({ converterUrl: 'converter-url', converterTarget: 'converter-target', converterConfig: 'converter-config' })[key] || key;
+    if (!(id in fields) || value === undefined || value === null) continue;
+    if (id === 'tls') fields.tls.checked = Boolean(value);
+    else fields[id].value = String(value);
   }
   message.textContent = '已导入配置，请检查参数后生成。';
 }
@@ -219,4 +225,49 @@ importFile.addEventListener('change', async () => {
     message.textContent = `导入失败：${error.message}`;
     message.classList.add('error');
   } finally { importFile.value = ''; }
+});
+
+document.querySelector('#prepare-conversion').addEventListener('click', () => {
+  try {
+    if (!generated) throw new Error('请先生成节点配置。');
+    const backend = new URL(fields['converter-url'].value.trim());
+    if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password) throw new Error('请填写有效的 http(s) 转换接口地址。');
+    const customConfig = fields['converter-config'].value.trim();
+    if (customConfig) {
+      const profile = new URL(customConfig);
+      if (!['http:', 'https:'].includes(profile.protocol)) throw new Error('规则配置地址必须使用 http 或 https。');
+      backend.searchParams.set('config', profile.href);
+    }
+    backend.searchParams.set('target', fields['converter-target'].value);
+    backend.searchParams.set('url', buildLinks(generated.config, generated.host, generated.nodes));
+    conversionUrl = backend.href;
+    document.querySelector('#converter-preview').value = conversionUrl;
+    document.querySelector('#converter-preview-wrap').hidden = false;
+    document.querySelector('#open-converter').disabled = false;
+    message.textContent = '转换地址已准备；尚未向外部服务发送请求。';
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add('error');
+  }
+});
+
+document.querySelector('#open-converter').addEventListener('click', () => {
+  if (!conversionUrl) return;
+  const destination = new URL(conversionUrl).origin;
+  const accepted = window.confirm(`即将访问外部转换服务：\n${destination}\n\n当前节点链接（包含 UUID）会通过 URL 参数发送给该服务，并可能出现在服务端日志或浏览器历史中。继续打开吗？`);
+  if (!accepted) return;
+  const link = Object.assign(document.createElement('a'), { href: conversionUrl, target: '_blank', rel: 'noopener noreferrer' });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  message.textContent = '已发送打开请求；转换服务会接收节点链接。';
+});
+
+document.querySelector('#copy-converter').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  try {
+    await navigator.clipboard.writeText(conversionUrl);
+    button.textContent = '已复制';
+    setTimeout(() => { button.textContent = '复制转换地址'; }, 1400);
+  } catch { message.textContent = '复制失败，请选中预览地址后手动复制。'; }
 });

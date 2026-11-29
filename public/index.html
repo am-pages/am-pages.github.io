@@ -71,6 +71,17 @@
       <div class="panel-heading result-heading"><div><div class="step">02 <span>GENERATED OUTPUT</span></div><h2 id="results-title">节点与订阅输出 <span id="node-count" class="count"></span></h2></div></div>
       <div class="output-grid" id="output-grid"></div>
       <p class="output-footnote">结果在浏览器内生成。Base64 订阅是节点链接的编码文本；Clash/Mihomo 与 Sing-box 输出为客户端配置文件。</p>
+      <details class="converter-panel">
+        <summary>可选：订阅转换服务 <span>将节点转换为更多客户端格式</span></summary>
+        <p class="converter-warning">转换服务会收到完整节点链接，其中包含 UUID。生成转换地址不会联网；只有点击“打开转换服务”并确认后才会发送。</p>
+        <div class="converter-grid">
+          <label class="field"><span>转换后端</span><input id="converter-url" type="url" placeholder="https://converter.example/sub"><small>填写兼容 subconverter 的转换接口。</small></label>
+          <label class="field"><span>目标格式</span><select id="converter-target"><option value="clash">Clash</option><option value="singbox">Sing-box</option><option value="surge">Surge</option><option value="quanx">Quantumult X</option><option value="loon">Loon</option><option value="v2ray">V2Ray</option></select></label>
+          <label class="field field-wide"><span>自定义规则配置（可选）</span><input id="converter-config" type="url" placeholder="https://example.com/profile.ini"><small>转换后端需支持 <code>config</code> 参数。</small></label>
+        </div>
+        <div class="converter-actions"><button class="button button-quiet" id="prepare-conversion" type="button">准备转换链接</button><button class="button button-quiet" id="open-converter" type="button" disabled>打开转换服务</button></div>
+        <div class="field converter-url-preview" id="converter-preview-wrap" hidden><span>转换地址预览</span><textarea id="converter-preview" rows="3" readonly></textarea><button class="button button-quiet" id="copy-converter" type="button">复制转换地址</button></div>
+      </details>
     </section>
 
     <footer><span>AM TUNNEL CONFIG WORKBENCH</span><span>GitHub Pages · Static frontend</span></footer>

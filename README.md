@@ -17,7 +17,7 @@
 
 默认 WebSocket 路径为 `/?ed=2560`。生成器会按所选协议自动附加 `PROT_TYPE`；识别到 `*.workers.dev` 或 `*.pages.dev` 域名时，也会自动加上 Worker 域名前缀。请以当前 Worker 实际部署配置为准。生成的协议类型应与 Worker 的 `PROT_TYPE` 配置相符。
 
-当前版本在浏览器内生成分享链接、Clash/Mihomo 和 Sing-box 配置。外部订阅转换服务尚未接入；后续若接入，目标服务需允许来自 Pages 域名的跨域请求（CORS）。
+当前版本在浏览器内生成分享链接、Base64 订阅、Clash/Mihomo 和 Sing-box 配置。也可选填兼容 subconverter 的服务地址，将节点链接转换为 Surge、Quantumult X、Loon 等格式。生成转换地址不会联网；打开转换服务前会提示确认。确认后，节点链接（包含 UUID）会通过请求地址发送给该服务，并可能出现在服务端日志或浏览器历史中。转换后端需要支持浏览器直接访问 GET 转换接口。
 
 ## 目录
 
