@@ -1,24 +1,13 @@
-# Nestjs specific
-/dist
-/node_modules
-/build
-/tmp
+# macOS
+.DS_Store
 
-# Logs
-logs
+# Editor and local tooling
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs and temporary files
 *.log
-npm-debug.log*
-pnpm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-
-# dotenv environment variable files
-.env
-.env.development
-.env.test
-.env.production
-
-# temp directory
-.temp
-.tmp
+.tmp/
+.temp/

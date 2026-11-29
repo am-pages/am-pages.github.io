@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="打开 am-cf-tunnel 管理后台，管理节点配置并获取自动更新订阅。">
+  <title>am-cf-tunnel 管理入口</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark;--bg:#101827;--panel:#182337;--line:#334158;--text:#f3f6fb;--muted:#a8b4c7;--accent:#79a7ff}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 20% 0%,#20375b 0,transparent 45%),var(--bg);color:var(--text);display:grid;place-items:center;padding:20px}
+    main{width:min(560px,100%);padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 40px #0003}h1{font-size:26px;margin:0 0 10px}p{color:var(--muted);line-height:1.65}label{display:block;margin:22px 0 7px;font-size:14px}input{width:100%;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}button{margin-top:12px;padding:11px 16px;border:0;border-radius:9px;background:var(--accent);color:#081426;font:inherit;font-weight:650;cursor:pointer}.hint{font-size:12px}
+  </style>
+</head>
+<body>
+<main>
+  <h1>am-cf-tunnel 管理入口</h1>
+  <p>管理配置和自动更新订阅由 Worker 提供。输入已部署的 Worker 域名以打开同域管理后台。</p>
+  <form id="worker-form">
+    <label for="worker">Worker 域名</label>
+    <input id="worker" type="url" placeholder="https://sub.example.com" autocomplete="url" required>
+    <button type="submit">打开管理后台</button>
+  </form>
+  <p class="hint">此页面不会保存密码或节点配置。管理员登录由 Worker 处理。</p>
+</main>
+<script>
+document.querySelector('#worker-form').addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const url = new URL(document.querySelector('#worker').value.trim());
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error();
+    location.href = new URL('/admin', url.origin).href;
+  } catch {
+    document.querySelector('#worker').setCustomValidity('请输入有效的 Worker 完整网址');
+    document.querySelector('#worker').reportValidity();
+  }
+});
+document.querySelector('#worker').addEventListener('input', event => event.target.setCustomValidity(''));
+</script>
+</body>
+</html>
