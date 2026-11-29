@@ -1,0 +1,162 @@
+const MAX_BODY = 16_384;
+const MAX_SUBSCRIPTION_BYTES = 512_000;
+const MAX_SUBSCRIPTIONS = 5;
+
+function json(data, status, cors) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...cors, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = (env.APP_ORIGIN || "").split(",").map(x => x.trim()).filter(Boolean);
+  if (origin && allowed.includes(origin)) {
+    return {
+      "access-control-allow-origin": origin,
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-max-age": "86400",
+      "vary": "Origin"
+    };
+  }
+  return { vary: "Origin" };
+}
+
+function authorized(request, env) {
+  const secret = env.ADMIN_TOKEN;
+  if (!secret) return false;
+  const header = request.headers.get("Authorization") || "";
+  return header.startsWith("Bearer ") && header.slice(7) === secret;
+}
+
+async function readJson(request) {
+  const length = Number(request.headers.get("Content-Length") || 0);
+  if (length > MAX_BODY) throw new Error("请求内容过大");
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_BODY) throw new Error("请求内容过大");
+  return JSON.parse(text);
+}
+
+function safeSubscriptionUrl(raw, allowedHosts) {
+  let url;
+  try { url = new URL(raw); } catch { throw new Error(`无效的订阅地址：${raw}`); }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) throw new Error("订阅地址必须是标准 HTTPS 地址");
+  const host = url.hostname.toLowerCase();
+  if (!allowedHosts.some(allowed => host === allowed || host.endsWith(`.${allowed}`))) {
+    throw new Error(`订阅域名未加入后端白名单：${host}`);
+  }
+  return url;
+}
+
+async function fetchSubscriptions(request, env, cors) {
+  if (!authorized(request, env)) return json({ error: "未授权：请设置并提供管理令牌" }, 401, cors);
+  const body = await readJson(request);
+  if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_SUBSCRIPTIONS) {
+    return json({ error: `一次最多抓取 ${MAX_SUBSCRIPTIONS} 个订阅地址` }, 400, cors);
+  }
+  const allowedHosts = (env.SUBSCRIPTION_HOSTS || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+  if (!allowedHosts.length) return json({ error: "后端尚未配置 SUBSCRIPTION_HOSTS 白名单" }, 503, cors);
+
+  const results = await Promise.all(body.urls.map(async raw => {
+    try {
+      const url = safeSubscriptionUrl(String(raw), allowedHosts);
+      const response = await fetch(url, {
+        headers: { "accept": "text/plain, application/octet-stream;q=0.9, */*;q=0.1" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(8000)
+      });
+      if (response.status >= 300 && response.status < 400) throw new Error("订阅地址不允许重定向");
+      if (!response.ok) throw new Error(`上游返回 HTTP ${response.status}`);
+      const length = Number(response.headers.get("Content-Length") || 0);
+      if (length > MAX_SUBSCRIPTION_BYTES) throw new Error("订阅内容超过 500 KB 限制");
+      const text = await response.text();
+      if (new TextEncoder().encode(text).byteLength > MAX_SUBSCRIPTION_BYTES) throw new Error("订阅内容超过 500 KB 限制");
+      return { url: url.href, ok: true, content: text };
+    } catch (error) {
+      return { url: String(raw), ok: false, error: error.message };
+    }
+  }));
+  return json({ results }, 200, cors);
+}
+
+async function usage(request, env, cors) {
+  if (!authorized(request, env)) return json({ error: "未授权：请设置并提供管理令牌" }, 401, cors);
+  if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID || !env.CF_WORKER_NAME) {
+    return json({ error: "请配置 CF_API_TOKEN、CF_ACCOUNT_ID 和 CF_WORKER_NAME Secrets/变量" }, 503, cors);
+  }
+  const days = Math.min(30, Math.max(1, Number(new URL(request.url).searchParams.get("days") || 1)));
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 86_400_000);
+  const iso = value => value.toISOString();
+  const accountTag = JSON.stringify(env.CF_ACCOUNT_ID);
+  const workerName = JSON.stringify(env.CF_WORKER_NAME);
+  const graph = `query WorkerUsage {
+    viewer { accounts(filter: { accountTag: ${accountTag} }) {
+      workersInvocationsAdaptive(limit: 1000, filter: { scriptName: ${workerName}, datetime_geq: "${iso(start)}", datetime_leq: "${iso(end)}" }) {
+        sum { requests errors subrequests }
+        dimensions { datetime }
+      }
+    } }
+  }`;
+  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.CF_API_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ query: graph }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.errors?.length) {
+    return json({ error: payload.errors?.map(item => item.message).join("; ") || `Cloudflare API 返回 HTTP ${response.status}` }, 502, cors);
+  }
+  const rows = payload.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive || [];
+  const total = rows.reduce((out, row) => {
+    out.requests += row.sum?.requests || 0;
+    out.errors += row.sum?.errors || 0;
+    out.subrequests += row.sum?.subrequests || 0;
+    return out;
+  }, { requests: 0, errors: 0, subrequests: 0 });
+  const pagesQuery = `query PagesUsage {
+    viewer { accounts(filter: { accountTag: ${accountTag} }) {
+      pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: { datetime_geq: "${iso(start)}", datetime_leq: "${iso(end)}" }) { count }
+    } }
+  }`;
+  let pages = { requests: null, note: "Pages Functions 数据集在部分账户/区域不可用" };
+  try {
+    const pagesResponse = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.CF_API_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ query: pagesQuery }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const pagesPayload = await pagesResponse.json();
+    if (pagesResponse.ok && !pagesPayload.errors?.length) {
+      const groups = pagesPayload.data?.viewer?.accounts?.[0]?.pagesFunctionsInvocationsAdaptiveGroups || [];
+      pages = { requests: groups.reduce((sum, row) => sum + (row.count || 0), 0), note: "当前统计该账户所有 Pages Functions" };
+    } else {
+      pages.note = pagesPayload.errors?.map(item => item.message).join("; ") || `Cloudflare API 返回 HTTP ${pagesResponse.status}`;
+    }
+  } catch (error) { pages.note = error.message; }
+  return json({ periodDays: days, from: iso(start), to: iso(end), worker: { name: env.CF_WORKER_NAME, ...total }, pages }, 200, cors);
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === "/api/health" && request.method === "GET") return json({ ok: true, service: "am-tunnel-admin-api" }, 200, cors);
+      if (url.pathname === "/api/network" && request.method === "GET") {
+        const cf = request.cf || {};
+        return json({ ip: request.headers.get("CF-Connecting-IP") || "", country: cf.country || "", region: cf.region || "", city: cf.city || "", colo: cf.colo || "", asn: cf.asn || null, checkedAt: new Date().toISOString() }, 200, cors);
+      }
+      if (url.pathname === "/api/subscriptions/fetch" && request.method === "POST") return await fetchSubscriptions(request, env, cors);
+      if (url.pathname === "/api/usage" && request.method === "GET") return await usage(request, env, cors);
+      return json({ error: "Not found" }, 404, cors);
+    } catch (error) {
+      return json({ error: error.message || "请求失败" }, 400, cors);
+    }
+  }
+};

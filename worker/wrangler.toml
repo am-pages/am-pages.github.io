@@ -1,0 +1,9 @@
+name = "am-tunnel-admin-api"
+main = "src/index.js"
+compatibility_date = "2026-11-29"
+
+[vars]
+# Set these after deployment. Keep the allowed origins exact.
+APP_ORIGIN = "https://am-pages.github.io"
+SUBSCRIPTION_HOSTS = ""
+

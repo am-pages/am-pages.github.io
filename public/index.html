@@ -12,14 +12,14 @@
 <body>
   <header class="topbar">
     <a class="brand" href="./" aria-label="AM Tunnel 配置工作台首页"><span class="brand-mark">A</span><span>AM <b>TUNNEL</b></span></a>
-    <div class="top-note"><span class="status-dot"></span> 本地生成 · 配置不上传</div>
+    <div class="top-note"><span class="status-dot"></span> am-cf-tunnel 节点 · 管理工具扩展</div>
   </header>
 
   <main class="shell">
     <section class="intro">
       <div class="eyebrow">GITHUB PAGES CONFIG WORKBENCH</div>
       <h1>配置你的连接</h1>
-      <p>填写现有 am-cf-tunnel 的参数，在浏览器中生成客户端节点配置。节点通讯仍由你的 Worker 处理。</p>
+      <p>节点协议与实际连接继续使用 am-cf-tunnel；配套 Cloudflare Worker 提供网络信息、订阅汇入和用量统计。</p>
     </section>
 
     <div class="layout">
@@ -50,6 +50,9 @@
               <label class="field"><span>WebSocket 路径</span><input id="path" name="path" type="text" value="/?ed=2560" placeholder="/?ed=2560"><small>生成时自动附加所选协议参数。</small></label>
               <label class="check-field"><input id="tls" name="tls" type="checkbox" checked><span><b>TLS</b><small>使用 TLS 加密连接</small></span></label>
               <label class="field fingerprint-field"><span>客户端指纹</span><select id="fingerprint" name="fingerprint"><option value="chrome">Chrome</option><option value="randomized">Randomized</option><option value="firefox">Firefox</option><option value="safari">Safari</option></select></label>
+              <label class="check-field"><input id="ech-enabled" name="echEnabled" type="checkbox"><span><b>Encrypted Client Hello</b><small>在 Sing-box 输出中启用 ECH</small></span></label>
+              <label class="field"><span>ECH 查询域名（可选）</span><input id="ech-query-name" name="echQueryName" type="text" placeholder="默认使用 HOST / SNI"><small>只影响 ECHConfig 的 DNS 查询名称。</small></label>
+              <label class="field field-wide"><span>ECHConfig（PEM 或 Base64，可选）</span><textarea id="ech-config" name="echConfig" rows="3" placeholder="-----BEGIN ECH CONFIGS-----"></textarea><small>支持 Mihomo 的 Base64 ECHConfig 或 sing-box PEM；留空时让客户端按 SNI 查询 HTTPS/SVCB 记录。</small></label>
             </div>
           </details>
           <div class="form-footer"><span id="form-message" role="status">参数仅在当前浏览器中处理。</span><button class="button button-primary" type="submit">生成节点配置 <span aria-hidden="true">↗</span></button></div>
@@ -67,10 +70,25 @@
       </aside>
     </div>
 
+    <section class="panel tools-panel" aria-labelledby="tools-title">
+      <div class="panel-heading"><div><div class="step">03 <span>ADMIN TOOLS</span></div><h2 id="tools-title">管理与网络工具</h2></div></div>
+      <div class="field-grid">
+        <label class="field"><span>配套 Worker API 地址</span><input id="api-url" type="url" placeholder="https://am-tunnel-admin-api.example.workers.dev"><small>这是管理工具 API，不替代 am-cf-tunnel 节点 Worker。</small></label>
+        <label class="field"><span>管理令牌</span><input id="api-token" type="password" autocomplete="off" placeholder="仅本次页面会话使用"><small>用于订阅抓取和用量统计；不会写入配置文件或浏览器存储。</small></label>
+      </div>
+      <div class="tool-actions"><button class="button button-quiet" id="network-button" type="button">查询当前网络</button><label class="inline-field">统计天数 <select id="usage-days"><option value="1">近 1 天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label><button class="button button-quiet" id="usage-button" type="button">查询 W/P 请求用量</button></div>
+      <div id="tool-output" class="tool-output" role="status">填入管理 API 地址后可使用网络与用量接口。</div>
+      <details class="subscription-import">
+        <summary>优选订阅汇入 <span>拉取允许域名中的订阅并并入节点列表</span></summary>
+        <label class="field field-wide"><span>订阅/API 地址（每行一个）</span><textarea id="subscription-urls" rows="3" placeholder="https://example.com/sub?token=..."></textarea><small>Worker 后端只抓取你在 SUBSCRIPTION_HOSTS 中明确允许的 HTTPS 域名。</small></label>
+        <button class="button button-quiet" id="fetch-subscriptions" type="button">获取并合并节点</button>
+      </details>
+    </section>
+
     <section class="panel results-panel" id="results" hidden aria-labelledby="results-title">
       <div class="panel-heading result-heading"><div><div class="step">02 <span>GENERATED OUTPUT</span></div><h2 id="results-title">节点与订阅输出 <span id="node-count" class="count"></span></h2></div></div>
       <div class="output-grid" id="output-grid"></div>
-      <p class="output-footnote">结果在浏览器内生成。Base64 订阅是节点链接的编码文本；Clash/Mihomo 与 Sing-box 输出为客户端配置文件。</p>
+      <p class="output-footnote">节点格式沿用 am-cf-tunnel 的 VLESS/Trojan WebSocket 路径和 PROT_TYPE 参数。ECH 写入 Mihomo 与 Sing-box 配置；VLESS/Trojan 分享 URI 不包含客户端专属 ECH 字段。</p>
       <details class="converter-panel">
         <summary>可选：订阅转换服务 <span>将节点转换为更多客户端格式</span></summary>
         <p class="converter-warning">转换服务会收到完整节点链接，其中包含 UUID。生成转换地址不会联网；只有点击“打开转换服务”并确认后才会发送。</p>
