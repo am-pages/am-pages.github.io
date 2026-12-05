@@ -315,7 +315,7 @@ document.querySelector('#save-config').addEventListener('click', async () => {
     document.querySelector('#subscription-box').hidden = false;
     updateSubscriptionText();
     setApiStatus('配置已保存，订阅地址已创建。');
-    if (config.sourceUrls.trim()) await refreshRemotePreview(config);
+    await renderConfigPreview(config);
   } catch (error) { setApiStatus(error.message, true); }
 });
 
@@ -328,7 +328,7 @@ document.querySelector('#load-config').addEventListener('click', async () => {
     document.querySelector('#subscription-box').hidden = !savedSubscriptionUrl;
     if (savedSubscriptionUrl) updateSubscriptionText();
     setApiStatus('已读取订阅服务中的配置。');
-    if (savedSubscriptionUrl && result.config.sourceUrls) await refreshRemotePreview(result.config);
+    await renderConfigPreview(result.config);
   } catch (error) { setApiStatus(error.message, true); }
 });
 
@@ -339,6 +339,17 @@ async function refreshRemotePreview(config) {
   if (!nodes.length) throw new Error('远程来源没有返回可识别的 VLESS/Trojan 节点。');
   showOutputs(config, nodes);
   document.querySelector('#form-message').textContent = `从订阅源读取并预览了 ${nodes.length} 个节点。`;
+}
+
+async function renderConfigPreview(config) {
+  if (config.sourceUrls?.trim()) {
+    await refreshRemotePreview(config);
+    return;
+  }
+  const nodes = parseNodes(config.nodes || '', Number(config.port) || 443);
+  if (!nodes.length) return;
+  showOutputs(config, nodes);
+  document.querySelector('#form-message').textContent = `已读取并生成 ${nodes.length} 个节点。`;
 }
 
 document.querySelector('#copy-subscription').addEventListener('click', event => {
