@@ -1,108 +1,29 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10151d">
-  <meta name="description" content="在浏览器中配置并生成指向现有 am-cf-tunnel 的客户端节点配置。">
-  <title>AM Tunnel 配置工作台</title>
-  <link rel="stylesheet" href="./style.css">
-  <script src="./app.js" defer></script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#10151d">
+  <meta name="description" content="AM Tunnel Cloudflare 隧道管理控制台"><title>AM Tunnel 控制台</title>
+  <link rel="stylesheet" href="./admin.css"><script src="./admin.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="./" aria-label="AM Tunnel 配置工作台首页"><span class="brand-mark">A</span><span>AM <b>TUNNEL</b></span></a>
-    <div class="top-note"><span class="status-dot"></span> am-cf-tunnel 节点 · 管理工具扩展</div>
-  </header>
-
+  <header class="topbar"><a class="brand" href="./" aria-label="AM Tunnel 控制台"><span class="brand-mark">A</span><span>AM <b>TUNNEL</b></span></a><div class="topbar-right"><span class="top-note"><i class="status-dot"></i>Cloudflare 管理控制台</span><button class="button button-quiet" id="logout-button" type="button" hidden>退出登录</button></div></header>
   <main class="shell">
-    <section class="intro">
-      <div class="eyebrow">GITHUB PAGES CONFIG WORKBENCH</div>
-      <h1>配置你的连接</h1>
-      <p>节点协议与实际连接继续使用 am-cf-tunnel；配套 Cloudflare Worker 提供网络信息、订阅汇入和用量统计。</p>
-    </section>
-
-    <div class="layout">
-      <section class="panel editor-panel" aria-labelledby="config-title">
-        <div class="panel-heading">
-          <div><div class="step">01 <span>CONFIGURATION</span></div><h2 id="config-title">连接参数</h2></div>
-          <div class="file-actions">
-            <button class="button button-quiet" id="import-button" type="button">导入 JSON</button>
-            <button class="button button-quiet" id="export-button" type="button">导出 JSON</button>
-          <button class="button button-quiet" id="reset-button" type="button">重置</button>
-            <input id="import-file" type="file" accept="application/json,.json" hidden>
-          </div>
-        </div>
-
-        <form id="config-form">
-          <div class="field-grid">
-            <label class="field"><span>Worker 入口域名 <i>必填</i></span><input id="worker" name="worker" type="url" placeholder="https://tunnel.example.com" autocomplete="url" required><small>作为客户端连接使用的域名。</small></label>
-            <label class="field"><span>订阅名称</span><input id="name" name="name" type="text" value="AM Tunnel" placeholder="AM Tunnel"><small>用于没有单独备注的节点。</small></label>
-            <label class="field"><span>HOST / SNI</span><input id="host" name="host" type="text" placeholder="默认使用 Worker 域名"><small>WebSocket Host 与 TLS SNI；留空时使用 Worker 域名。</small></label>
-            <label class="field"><span>UUID <i>必填</i></span><input id="uuid" name="uuid" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" required></label>
-            <label class="field"><span>节点协议</span><select id="protocol" name="protocol"><option value="vless">VLESS</option><option value="trojan">Trojan</option></select></label>
-            <label class="field"><span>默认端口</span><input id="port" name="port" type="number" min="1" max="65535" value="443" required></label>
-            <label class="field field-wide"><span>节点地址 <i>必填</i></span><textarea id="nodes" name="nodes" rows="5" placeholder="每行一个地址，可写 address:port#备注\n104.16.0.1#Cloudflare A\n104.17.0.1:8443#Cloudflare B" required></textarea><small>支持 IPv4、域名、IPv6（IPv6 请用方括号），端口可省略；每行可用 <code>#</code> 添加备注。</small></label>
-          </div>
-          <details class="advanced-settings">
-            <summary>高级连接参数 <span>WebSocket · TLS · 指纹</span></summary>
-            <div class="advanced-grid">
-              <label class="field"><span>WebSocket 路径</span><input id="path" name="path" type="text" value="/?ed=2560" placeholder="/?ed=2560"><small>生成时自动附加所选协议参数。</small></label>
-              <label class="check-field"><input id="tls" name="tls" type="checkbox" checked><span><b>TLS</b><small>使用 TLS 加密连接</small></span></label>
-              <label class="field fingerprint-field"><span>客户端指纹</span><select id="fingerprint" name="fingerprint"><option value="chrome">Chrome</option><option value="randomized">Randomized</option><option value="firefox">Firefox</option><option value="safari">Safari</option></select></label>
-              <label class="check-field"><input id="ech-enabled" name="echEnabled" type="checkbox"><span><b>Encrypted Client Hello</b><small>在 Sing-box 输出中启用 ECH</small></span></label>
-              <label class="field"><span>ECH 查询域名（可选）</span><input id="ech-query-name" name="echQueryName" type="text" placeholder="默认使用 HOST / SNI"><small>只影响 ECHConfig 的 DNS 查询名称。</small></label>
-              <label class="field field-wide"><span>ECHConfig（PEM 或 Base64，可选）</span><textarea id="ech-config" name="echConfig" rows="3" placeholder="-----BEGIN ECH CONFIGS-----"></textarea><small>支持 Mihomo 的 Base64 ECHConfig 或 sing-box PEM；留空时让客户端按 SNI 查询 HTTPS/SVCB 记录。</small></label>
-            </div>
-          </details>
-          <div class="form-footer"><span id="form-message" role="status">参数仅在当前浏览器中处理。</span><button class="button button-primary" type="submit">生成节点配置 <span aria-hidden="true">↗</span></button></div>
-        </form>
+    <section class="login-wrap" id="login-screen"><div class="login-card"><div class="eyebrow">SECURE ADMIN ACCESS</div><h1>登录管理控制台</h1><p>使用管理 API 地址和令牌连接你的 Cloudflare 管理 Worker。令牌仅保存在当前页面内存中。</p>
+      <form id="login-form"><label class="field"><span>管理 API 地址</span><input id="login-api-url" type="url" placeholder="https://am-tunnel-admin-api.example.workers.dev" autocomplete="url" required></label><label class="field"><span>管理令牌</span><input id="login-token" type="password" autocomplete="current-password" required></label><div class="login-error" id="login-error" role="alert"></div><button class="button button-primary" type="submit">验证并登录 <span>↗</span></button></form>
+      <div class="login-foot">此处的令牌只授权本管理 Worker。隧道 UUID 和 Worker 域名仍由你的 am-cf-tunnel 部署负责。</div>
+    </div></section>
+    <div id="dashboard" hidden>
+      <section class="welcome"><div><div class="eyebrow">AM TUNNEL · CLOUDFLARE</div><h1>隧道管理</h1><p>查看运行环境、管理 am-cf-tunnel KV 参数，并生成客户端配置。</p></div><span class="connected"><i class="status-dot"></i>API 已连接</span></section>
+      <nav class="nav-tabs" aria-label="控制台导航"><button class="nav-tab active" data-view="overview">概览</button><button class="nav-tab" data-view="settings">隧道设置</button><button class="nav-tab" data-view="tools">管理工具</button></nav>
+      <section class="view active" id="view-overview">
+        <div class="stat-grid"><article class="stat-card"><span>管理 API</span><b id="api-status">已连接</b><small id="api-origin">—</small></article><article class="stat-card"><span>隧道 KV 配置</span><b id="kv-status">待查询</b><small>UUID 与域名白名单</small></article><article class="stat-card"><span>Worker 请求</span><b id="usage-total">—</b><small id="usage-caption">查询 Cloudflare Analytics</small></article></div>
+        <div class="two-column"><article class="panel section-card"><div class="card-heading"><div><div class="eyebrow">TUNNEL SERVICE</div><h2>后端状态</h2></div><button class="button button-quiet" id="refresh-config" type="button">刷新</button></div><div id="tunnel-summary" class="summary-box">正在读取隧道 KV 配置…</div><p class="muted">此控制台管理 `am-cf-tunnel` 的 KV 项。协议环境变量仍需在 Cloudflare Worker 设置中维护。</p></article><article class="panel section-card"><div class="card-heading"><div><div class="eyebrow">QUICK ACTIONS</div><h2>常用操作</h2></div></div><a class="action-link" href="./workbench.html"><span class="action-icon">↗</span><span><b>生成客户端配置</b><small>VLESS / Trojan · Mihomo · Sing-box</small></span></a><button class="action-link" type="button" data-go="settings"><span class="action-icon">⚙</span><span><b>编辑隧道 KV 设置</b><small>UUID 与订阅域名白名单</small></span></button><button class="action-link" type="button" data-go="tools"><span class="action-icon">⌁</span><span><b>网络与用量</b><small>查询访问网络和请求统计</small></span></button></article></div>
       </section>
-
-      <aside class="side-column">
-        <section class="panel guide-panel">
-          <div class="step">HOW IT WORKS</div>
-          <h2>配置流向</h2>
-          <div class="flow"><div class="flow-node active"><span>01</span><div><b>此页面</b><small>浏览器内生成</small></div></div><div class="flow-line"></div><div class="flow-node"><span>02</span><div><b>客户端</b><small>导入生成结果</small></div></div><div class="flow-line"></div><div class="flow-node"><span>03</span><div><b>am-cf-tunnel</b><small>负责节点通讯</small></div></div></div>
-          <p class="privacy-note"><span>◇</span> UUID 和配置不会发送到此 Pages 站点。</p>
-        </section>
-        <section class="tip-card"><b>关于 Workers.dev / Pages.dev</b><p>识别到 <code>*.workers.dev</code> 或 <code>*.pages.dev</code> 地址时，生成器会自动在路径前加上 Worker 域名，例如 <code>/abc.workers.dev/?ed=2560</code>。</p></section>
-      </aside>
+      <section class="view" id="view-settings"><div class="panel section-card"><div class="card-heading"><div><div class="eyebrow">AM-CF-TUNNEL · KV</div><h2>隧道设置</h2><p class="muted">这些字段对应 Worker 的 KV_CONFIG：登录 UUID 和两类订阅域名。</p></div><div class="button-row"><button class="button button-quiet" id="load-kv" type="button">重新读取</button><button class="button button-primary" id="save-kv" type="button">保存设置</button></div></div><form id="kv-form" class="field-grid"><label class="field field-wide"><span>登录 UUID（kv_id）</span><input id="kv-id" type="text" autocomplete="off" readonly><small>只读。UUID 轮换会改变 am-cf-tunnel 管理路由；请通过原 Worker 管理方式修改，并同步更新管理 Worker 的 TUNNEL_ADMIN_ID Secret。</small></label><label class="field field-wide"><span>订阅域名白名单（每行一个）</span><textarea id="kv-domains" rows="5" placeholder="sub.example.com"></textarea><small>对应 kv_pDomain。</small></label><label class="field field-wide"><span>Base64 订阅域名白名单（每行一个）</span><textarea id="kv-base64-domains" rows="5" placeholder="sub64.example.com"></textarea><small>对应 kv_p64Domain。</small></label></form><div class="status-line" id="settings-status" role="status"></div></div><article class="notice-card"><b>配置范围说明</b><p>当前 `am-cf-tunnel` Worker 的 KV 接口只公开以上三项。协议、反代、ECH、Telegram 通知等环境设置并没有对应的受控管理 API，暂不在网页中伪装成可保存配置。</p></article></section>
+      <section class="view" id="view-tools"><div class="two-column"><article class="panel section-card"><div class="card-heading"><div><div class="eyebrow">NETWORK</div><h2>当前访问网络</h2></div><button class="button button-quiet" id="network-button" type="button">查询网络</button></div><div id="network-output" class="summary-box">尚未查询</div></article><article class="panel section-card"><div class="card-heading"><div><div class="eyebrow">CLOUDFLARE ANALYTICS</div><h2>请求用量</h2></div></div><div class="usage-controls"><label class="field"><span>统计区间</span><select id="usage-days"><option value="1">近 1 天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label><button class="button button-primary" id="usage-button" type="button">查询用量</button></div><div id="usage-output" class="summary-box">尚未查询</div></article></div>
+        <article class="panel section-card subscription-card"><div class="card-heading"><div><div class="eyebrow">SUBSCRIPTION IMPORT</div><h2>优选订阅汇入</h2><p class="muted">从后端白名单域名抓取订阅并提取节点地址。</p></div></div><label class="field"><span>订阅/API 地址（每行一个，最多 5 个）</span><textarea id="subscription-urls" rows="3" placeholder="https://sub.example.com/token"></textarea></label><div class="button-row"><button class="button button-quiet" id="fetch-subscriptions" type="button">获取并合并至工作台地址簿</button><a class="button button-quiet" href="./workbench.html">打开配置工作台</a></div><div id="subscription-output" class="status-line" role="status"></div></article>
+      </section>
+      <footer><span>AM TUNNEL ADMIN</span><span>管理 API 与节点 Worker 独立部署</span></footer>
     </div>
-
-    <section class="panel tools-panel" aria-labelledby="tools-title">
-      <div class="panel-heading"><div><div class="step">03 <span>ADMIN TOOLS</span></div><h2 id="tools-title">管理与网络工具</h2></div></div>
-      <div class="field-grid">
-        <label class="field"><span>配套 Worker API 地址</span><input id="api-url" type="url" placeholder="https://am-tunnel-admin-api.example.workers.dev"><small>这是管理工具 API，不替代 am-cf-tunnel 节点 Worker。</small></label>
-        <label class="field"><span>管理令牌</span><input id="api-token" type="password" autocomplete="off" placeholder="仅本次页面会话使用"><small>用于订阅抓取和用量统计；不会写入配置文件或浏览器存储。</small></label>
-      </div>
-      <div class="tool-actions"><button class="button button-quiet" id="network-button" type="button">查询当前网络</button><label class="inline-field">统计天数 <select id="usage-days"><option value="1">近 1 天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label><button class="button button-quiet" id="usage-button" type="button">查询 W/P 请求用量</button></div>
-      <div id="tool-output" class="tool-output" role="status">填入管理 API 地址后可使用网络与用量接口。</div>
-      <details class="subscription-import">
-        <summary>优选订阅汇入 <span>拉取允许域名中的订阅并并入节点列表</span></summary>
-        <label class="field field-wide"><span>订阅/API 地址（每行一个）</span><textarea id="subscription-urls" rows="3" placeholder="https://example.com/sub?token=..."></textarea><small>Worker 后端只抓取你在 SUBSCRIPTION_HOSTS 中明确允许的 HTTPS 域名。</small></label>
-        <button class="button button-quiet" id="fetch-subscriptions" type="button">获取并合并节点</button>
-      </details>
-    </section>
-
-    <section class="panel results-panel" id="results" hidden aria-labelledby="results-title">
-      <div class="panel-heading result-heading"><div><div class="step">02 <span>GENERATED OUTPUT</span></div><h2 id="results-title">节点与订阅输出 <span id="node-count" class="count"></span></h2></div></div>
-      <div class="output-grid" id="output-grid"></div>
-      <p class="output-footnote">节点格式沿用 am-cf-tunnel 的 VLESS/Trojan WebSocket 路径和 PROT_TYPE 参数。ECH 写入 Mihomo 与 Sing-box 配置；VLESS/Trojan 分享 URI 不包含客户端专属 ECH 字段。</p>
-      <details class="converter-panel">
-        <summary>可选：订阅转换服务 <span>将节点转换为更多客户端格式</span></summary>
-        <p class="converter-warning">转换服务会收到完整节点链接，其中包含 UUID。生成转换地址不会联网；只有点击“打开转换服务”并确认后才会发送。</p>
-        <div class="converter-grid">
-          <label class="field"><span>转换后端</span><input id="converter-url" type="url" placeholder="https://converter.example/sub"><small>填写兼容 subconverter 的转换接口。</small></label>
-          <label class="field"><span>目标格式</span><select id="converter-target"><option value="clash">Clash</option><option value="singbox">Sing-box</option><option value="surge">Surge</option><option value="quanx">Quantumult X</option><option value="loon">Loon</option><option value="v2ray">V2Ray</option></select></label>
-          <label class="field field-wide"><span>自定义规则配置（可选）</span><input id="converter-config" type="url" placeholder="https://example.com/profile.ini"><small>转换后端需支持 <code>config</code> 参数。</small></label>
-        </div>
-        <div class="converter-actions"><button class="button button-quiet" id="prepare-conversion" type="button">准备转换链接</button><button class="button button-quiet" id="open-converter" type="button" disabled>打开转换服务</button></div>
-        <div class="field converter-url-preview" id="converter-preview-wrap" hidden><span>转换地址预览</span><textarea id="converter-preview" rows="3" readonly></textarea><button class="button button-quiet" id="copy-converter" type="button">复制转换地址</button></div>
-      </details>
-    </section>
-
-    <footer><span>AM TUNNEL CONFIG WORKBENCH</span><span>GitHub Pages · Static frontend</span></footer>
   </main>
-</body>
-</html>
+</body></html>

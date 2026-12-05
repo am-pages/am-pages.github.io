@@ -13,6 +13,12 @@ const message = document.querySelector('#form-message');
 let generated = null;
 let conversionUrl = '';
 
+const importedNodes = sessionStorage.getItem('amTunnelImportedNodes');
+if (importedNodes) {
+  fields.nodes.value = importedNodes;
+  sessionStorage.removeItem('amTunnelImportedNodes');
+}
+
 function readConfig() {
   return {
     worker: fields.worker.value.trim(), host: fields.host.value.trim(), name: fields.name.value.trim() || defaults.name,

@@ -6,4 +6,6 @@ compatibility_date = "2026-11-29"
 # Set these after deployment. Keep the allowed origins exact.
 APP_ORIGIN = "https://am-pages.github.io"
 SUBSCRIPTION_HOSTS = ""
+# am-cf-tunnel 管理代理必须显式配置；ID 是其 /{ID}/get 和 /{ID}/set 管理路径凭据。
+TUNNEL_ORIGIN = ""
 

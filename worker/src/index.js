@@ -15,7 +15,7 @@ function corsHeaders(request, env) {
   if (origin && allowed.includes(origin)) {
     return {
       "access-control-allow-origin": origin,
-      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
       "access-control-allow-headers": "authorization, content-type",
       "access-control-max-age": "86400",
       "vary": "Origin"
@@ -141,6 +141,72 @@ async function usage(request, env, cors) {
   return json({ periodDays: days, from: iso(start), to: iso(end), worker: { name: env.CF_WORKER_NAME, ...total }, pages }, 200, cors);
 }
 
+function tunnelOrigin(env) {
+  if (!env.TUNNEL_ORIGIN || !env.TUNNEL_ADMIN_ID) throw new Error("请配置 TUNNEL_ORIGIN 和 TUNNEL_ADMIN_ID，才能管理 am-cf-tunnel KV");
+  const origin = new URL(env.TUNNEL_ORIGIN);
+  if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
+    throw new Error("TUNNEL_ORIGIN 必须是有效的 HTTPS 来源地址");
+  }
+  if (!/^[a-zA-Z0-9-]{16,80}$/.test(env.TUNNEL_ADMIN_ID)) throw new Error("TUNNEL_ADMIN_ID 格式无效");
+  return { origin: origin.origin, id: env.TUNNEL_ADMIN_ID };
+}
+
+async function tunnelConfig(request, env, cors) {
+  if (!authorized(request, env)) return json({ error: "未授权：请重新登录" }, 401, cors);
+  const { origin, id } = tunnelOrigin(env);
+  const isWrite = request.method === "PUT";
+  if (!isWrite && request.method !== "GET") return json({ error: "方法不允许" }, 405, cors);
+
+  let init = { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) };
+  if (isWrite) {
+    const body = await readJson(request);
+    const fields = ["kv_id", "kv_pDomain", "kv_p64Domain"];
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !fields.includes(key))) {
+      return json({ error: "只允许更新 kv_id、kv_pDomain、kv_p64Domain" }, 400, cors);
+    }
+    const kvId = String(body.kv_id || "").trim();
+    if (kvId && !/^[0-9a-f-]{16,64}$/i.test(kvId)) return json({ error: "kv_id 格式无效" }, 400, cors);
+    const currentResponse = await fetch(`${origin}/${encodeURIComponent(id)}/get`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) });
+    if (!currentResponse.ok) return json({ error: `无法读取当前 am-cf-tunnel KV（HTTP ${currentResponse.status}）` }, 502, cors);
+    const current = await currentResponse.json();
+    if (kvId !== String(current.kv_id || "")) return json({ error: "不能在此控制台轮换登录 UUID：修改 UUID 会改变 am-cf-tunnel 管理路由。请先通过原 Worker 管理方式完成轮换，再同步更新 TUNNEL_ADMIN_ID Secret。" }, 409, cors);
+    const normalizeDomains = value => {
+      const items = Array.isArray(value) ? value : String(value || "").split(/[\s,]+/);
+      const result = [...new Set(items.map(item => String(item).trim().toLowerCase()).filter(Boolean))];
+      if (result.length > 100 || result.some(host => host.length > 253 || !/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host))) {
+        throw new Error("订阅域名格式无效或数量超过 100 个");
+      }
+      return result;
+    };
+    let kv_pDomain;
+    let kv_p64Domain;
+    try {
+      kv_pDomain = normalizeDomains(body.kv_pDomain);
+      kv_p64Domain = normalizeDomains(body.kv_p64Domain);
+    } catch (error) { return json({ error: error.message }, 400, cors); }
+    init = {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kv_id: kvId, kv_pDomain: kv_pDomain.join("\n"), kv_p64Domain: kv_p64Domain.join("\n") })
+    };
+  }
+
+  const response = await fetch(`${origin}/${encodeURIComponent(id)}/${isWrite ? "set" : "get"}`, init);
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 500);
+    return json({ error: `am-cf-tunnel 返回 HTTP ${response.status}${detail ? `：${detail}` : ""}` }, 502, cors);
+  }
+  if (isWrite) {
+    const detail = await response.text();
+    if (!/保存成功/i.test(detail)) return json({ error: detail || "am-cf-tunnel 未确认保存结果" }, 502, cors);
+    const saved = JSON.parse(init.body);
+    return json({ kv_id: saved.kv_id, kv_pDomain: saved.kv_pDomain ? saved.kv_pDomain.split("\n") : [], kv_p64Domain: saved.kv_p64Domain ? saved.kv_p64Domain.split("\n") : [] }, 200, cors);
+  }
+  const data = await response.json();
+  if (!data || typeof data !== "object" || Array.isArray(data)) return json({ error: "am-cf-tunnel 返回了无效的 KV 配置" }, 502, cors);
+  return json({ kv_id: data.kv_id || "", kv_pDomain: Array.isArray(data.kv_pDomain) ? data.kv_pDomain : [], kv_p64Domain: Array.isArray(data.kv_p64Domain) ? data.kv_p64Domain : [] }, 200, cors);
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
@@ -148,12 +214,16 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/api/health" && request.method === "GET") return json({ ok: true, service: "am-tunnel-admin-api" }, 200, cors);
+      if (url.pathname === "/api/session" && request.method === "GET") {
+        return authorized(request, env) ? json({ ok: true }, 200, cors) : json({ error: "管理令牌无效" }, 401, cors);
+      }
       if (url.pathname === "/api/network" && request.method === "GET") {
         const cf = request.cf || {};
         return json({ ip: request.headers.get("CF-Connecting-IP") || "", country: cf.country || "", region: cf.region || "", city: cf.city || "", colo: cf.colo || "", asn: cf.asn || null, checkedAt: new Date().toISOString() }, 200, cors);
       }
       if (url.pathname === "/api/subscriptions/fetch" && request.method === "POST") return await fetchSubscriptions(request, env, cors);
       if (url.pathname === "/api/usage" && request.method === "GET") return await usage(request, env, cors);
+      if (url.pathname === "/api/tunnel/config") return await tunnelConfig(request, env, cors);
       return json({ error: "Not found" }, 404, cors);
     } catch (error) {
       return json({ error: error.message || "请求失败" }, 400, cors);
