@@ -2,7 +2,7 @@
 
 这是一个 GitHub Pages 前端与配套 Cloudflare Worker 管理 API。控制台提供 API 登录、隧道 KV 设置管理、网络信息、用量统计和订阅节点导入；配置工作台在浏览器本地生成客户端配置。节点协议、WebSocket 路径与实际隧道连接继续沿用 [`am-cf-tunnel`](https://github.com/amclubs/am-cf-tunnel)；管理 Worker 不处理代理流量，也不替换节点 Worker。
 
-管理 API 包含令牌验证、当前访问网络信息、白名单订阅抓取、Cloudflare Workers/Pages Functions 用量统计，以及对 `am-cf-tunnel` KV_CONFIG 的受限读写代理。订阅节点由前端解析后填入配置工作台，再按 `am-cf-tunnel` 的 VLESS/Trojan 参数生成配置。
+管理 API 包含令牌验证、当前访问网络信息、白名单订阅抓取、Cloudflare Workers/Pages Functions 用量统计、A/AAAA 域名诊断、可选 KV 审计日志，以及对 `am-cf-tunnel` KV_CONFIG 的受限读写代理。订阅节点由前端解析后填入配置工作台，再按 `am-cf-tunnel` 的 VLESS/Trojan 参数生成配置。
 
 ## 部署
 
@@ -10,9 +10,9 @@
 
 ## 使用
 
-1. 打开控制台，填写管理 Worker 地址和 `ADMIN_TOKEN` 登录。登录令牌只保存在当前页面内存中；管理 Worker 地址会保存在本机浏览器。
+1. 打开控制台即可浏览页面。要使用后端管理功能，在顶部填写管理 Worker 地址和 `ADMIN_TOKEN` 并连接；令牌只保存在当前页面内存中，地址会保存在本机浏览器。
 2. 可在“隧道设置”中查看 `am-cf-tunnel` KV 中的 UUID，并编辑订阅域名白名单。UUID 轮换需要同步更新管理 Worker 的 Secret，控制台将其设为只读以防锁死管理路由。
-3. 在“管理工具”中查询网络与 Cloudflare 用量、抓取白名单订阅；订阅节点会通过当前标签页会话交接到配置工作台。
+3. 在“管理工具”中查询网络与 Cloudflare 用量、域名 A/AAAA 记录、读取审计事件及抓取白名单订阅；订阅节点会通过当前标签页会话交接到配置工作台。
 4. 在“配置工作台”填写 Worker 入口域名、HOST/SNI、Worker 使用的 UUID、节点协议和一个或多个节点地址。HOST/SNI 留空时使用 Worker 入口域名。
 5. 确认 TLS、WebSocket 路径和客户端指纹与 Worker 及客户端设置一致。
 6. 同时生成 VLESS/Trojan 节点链接、Base64 订阅、Clash/Mihomo YAML 和 Sing-box JSON；每种输出都可以单独复制或下载。
@@ -34,11 +34,12 @@
 4. 设置 `TUNNEL_ORIGIN` 为现有 `am-cf-tunnel` Worker 的 HTTPS 来源地址。该 Worker 必须绑定 `amclubs` KV，并支持 `/{ID}/get` 与 `/{ID}/set`。不要填写路径或查询参数。
 5. 使用 `npx wrangler secret put ADMIN_TOKEN` 设置面板管理令牌，再使用 `npx wrangler secret put TUNNEL_ADMIN_ID` 设置该 `am-cf-tunnel` Worker 当前实际使用的管理路径 ID（即当前 `kv_id`，为空时为环境变量 `ID`）。两个值必须是不同用途的秘密。管理代理读取 `kv_id`、`kv_pDomain`、`kv_p64Domain`，并只允许更新两个域名列表。
 6. 用 `npx wrangler secret put CF_API_TOKEN` 设置 Cloudflare API Token，再设置 `CF_ACCOUNT_ID`、`CF_WORKER_NAME`。Token 需要 Account Analytics Read 权限。
-7. 打开 Pages 根路径，填写管理 Worker 地址及 `ADMIN_TOKEN` 登录。令牌仅在页面内存中使用，不会进入浏览器存储或配置导出。
+7. （可选）创建 Cloudflare Workers KV namespace，并在管理 Worker 的 Settings → Bindings 中添加 KV namespace 绑定 `ADMIN_AUDIT`。管理登录及域名白名单修改事件会保存 90 天；未绑定时其他控制台功能仍可用，只是不提供历史操作列表。
+8. 打开 Pages 根路径，按需连接管理 Worker。`ADMIN_TOKEN` 是部署管理 Worker 时由你设置的秘密；Cloudflare 不会通过页面显示已设置的值，忘记后可重新设置一个新值。令牌仅在页面内存中使用，不会进入浏览器存储或配置导出。
 
 `/api/usage` 汇总指定 Worker 最近 1、7 或 30 天的请求、错误和子请求，并尝试读取账户下 Pages Functions 总请求量。Cloudflare Pages Functions Analytics 数据集在部分账户/区域不可用时，接口会返回 Workers 统计并附带 Pages 查询原因。此 API 统计的是 Cloudflare Analytics 中的调用量，不是流量字节数或计费账单。
 
-节点 Worker 和管理 API 是两个独立部署：节点域名继续填写现有 `am-cf-tunnel` 部署地址；管理 API 域名仅供页面调用。管理 API 不会接管、代理或改写 `am-cf-tunnel` 的隧道连接。`am-cf-tunnel` 基础 Worker 的 KV 设置只有有限读写接口；协议、反代、ECH、Telegram 通知、日志及节点探测等不在该 Worker 已知的管理 API 中，因此控制台不会声称能管理这些功能。若需要这些项目的完整参考面板功能，需在隧道 Worker 增加并审计相应 API 后再接入前端。
+节点 Worker 和管理 API 是两个独立部署：节点域名继续填写现有 `am-cf-tunnel` 部署地址；管理 API 域名仅供页面调用。管理 API 不会接管、代理或改写 `am-cf-tunnel` 的隧道连接。当前 DNS 诊断只检查 Cloudflare DNS over HTTPS 返回的 A/AAAA 记录和查询耗时，不代表节点 TCP、TLS 或 VLESS/Trojan 隧道测速。`am-cf-tunnel` 基础 Worker 没有公开操作日志、反代设置和节点探测 API；控制台中的可选审计日志只记录面板登录与 KV 域名列表修改，不是隧道运行日志。要实现参考面板的全量功能，仍需在隧道 Worker 增加并审计相应 API 后再接入前端。
 
 ## 目录
 

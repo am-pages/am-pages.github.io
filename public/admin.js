@@ -28,35 +28,36 @@ async function apiRequest(path, options = {}) {
 }
 
 function setLoggedIn(yes) {
-  $('#login-screen').hidden = yes;
-  $('#dashboard').hidden = !yes;
   $('#logout-button').hidden = !yes;
-  if (yes) $('#api-origin').textContent = apiUrl;
+  $('#api-origin').textContent = yes ? apiUrl : '—';
+  $('#connection-state').textContent = yes ? `已连接：${apiUrl}` : '未连接管理 API';
+  $('#api-status').textContent = yes ? '已连接' : '未连接';
+  $('#connection-badge').textContent = yes ? 'API 已连接' : 'API 未连接';
 }
 
-$('#login-form').addEventListener('submit', async event => {
+$('#connect-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const button = event.submitter;
+  const button = $('#connect-button');
   button.disabled = true;
-  setStatus('#login-error', '正在验证管理令牌…');
+  setStatus('#connection-state', '正在验证管理令牌…');
   try {
-    apiUrl = normalizedApiUrl($('#login-api-url').value);
-    apiToken = $('#login-token').value.trim();
-    if (!apiToken) throw new Error('请输入管理令牌。');
+    apiUrl = normalizedApiUrl($('#api-url').value);
+    apiToken = $('#api-token-input').value.trim();
+    if (!apiToken) throw new Error('请输入管理 Worker 中设置的 ADMIN_TOKEN。');
     await apiRequest('/api/session');
     localStorage.setItem('amTunnelAdminApiUrl', apiUrl);
-    $('#login-token').value = '';
+    $('#api-url').value = apiUrl;
+    $('#api-token-input').value = '';
     setLoggedIn(true);
-    setStatus('#login-error', '');
-    await loadTunnelConfig();
+    await Promise.all([loadTunnelConfig(), loadAuditLog()]);
   } catch (error) {
     apiToken = '';
-    setStatus('#login-error', error.message, true);
+    setStatus('#connection-state', error.message, true);
   } finally { button.disabled = false; }
 });
 
 const savedApiUrl = localStorage.getItem('amTunnelAdminApiUrl');
-if (savedApiUrl) $('#login-api-url').value = savedApiUrl;
+if (savedApiUrl) $('#api-url').value = savedApiUrl;
 
 $('#logout-button').addEventListener('click', () => {
   apiToken = '';
@@ -92,6 +93,45 @@ async function loadTunnelConfig() {
     $('#tunnel-summary').textContent = error.message;
   }
 }
+
+async function loadAuditLog() {
+  const output = $('#audit-output');
+  output.textContent = '正在读取操作记录…';
+  try {
+    const { entries } = await apiRequest('/api/audit?limit=50');
+    if (!entries.length) { output.textContent = '暂无管理操作记录。'; return; }
+    const list = document.createElement('ol');
+    list.className = 'audit-items';
+    for (const entry of entries) {
+      const item = document.createElement('li');
+      const time = document.createElement('time');
+      time.dateTime = entry.createdAt;
+      time.textContent = new Date(entry.createdAt).toLocaleString();
+      const event = document.createElement('b');
+      event.textContent = entry.action;
+      const detail = document.createElement('span');
+      detail.textContent = entry.summary;
+      item.append(time, event, detail);
+      list.append(item);
+    }
+    output.replaceChildren(list);
+  } catch (error) { output.textContent = error.message; }
+}
+$('#audit-refresh').addEventListener('click', loadAuditLog);
+
+$('#dns-button').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const host = $('#dns-host').value.trim();
+  if (!host) { $('#dns-output').textContent = '请先填写域名。'; return; }
+  button.disabled = true;
+  $('#dns-output').textContent = '正在查询 A/AAAA 记录…';
+  try {
+    const data = await apiRequest(`/api/diagnostics/dns?host=${encodeURIComponent(host)}`);
+    const format = record => `${record.addresses.length ? record.addresses.join(', ') : '无记录'} · ${record.elapsedMs} ms`;
+    $('#dns-output').textContent = `${data.host}\nA：${format(data.a)}\nAAAA：${format(data.aaaa)}\n查询时间：${new Date(data.checkedAt).toLocaleString()}`;
+  } catch (error) { $('#dns-output').textContent = error.message; }
+  finally { button.disabled = false; }
+});
 $('#refresh-config').addEventListener('click', loadTunnelConfig);
 $('#load-kv').addEventListener('click', async () => {
   setStatus('#settings-status', '正在读取…');

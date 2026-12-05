@@ -200,11 +200,64 @@ async function tunnelConfig(request, env, cors) {
     const detail = await response.text();
     if (!/保存成功/i.test(detail)) return json({ error: detail || "am-cf-tunnel 未确认保存结果" }, 502, cors);
     const saved = JSON.parse(init.body);
+    await recordAudit(env, "tunnel.kv.update", `Updated subscription domain lists (${saved.kv_pDomain.split("\n").filter(Boolean).length} + ${saved.kv_p64Domain.split("\n").filter(Boolean).length})`);
     return json({ kv_id: saved.kv_id, kv_pDomain: saved.kv_pDomain ? saved.kv_pDomain.split("\n") : [], kv_p64Domain: saved.kv_p64Domain ? saved.kv_p64Domain.split("\n") : [] }, 200, cors);
   }
   const data = await response.json();
   if (!data || typeof data !== "object" || Array.isArray(data)) return json({ error: "am-cf-tunnel 返回了无效的 KV 配置" }, 502, cors);
   return json({ kv_id: data.kv_id || "", kv_pDomain: Array.isArray(data.kv_pDomain) ? data.kv_pDomain : [], kv_p64Domain: Array.isArray(data.kv_p64Domain) ? data.kv_p64Domain : [] }, 200, cors);
+}
+
+async function recordAudit(env, action, summary) {
+  if (!env.ADMIN_AUDIT) return;
+  const createdAt = new Date().toISOString();
+  try {
+    await env.ADMIN_AUDIT.put(`admin-audit:${Date.now()}:${crypto.randomUUID()}`, JSON.stringify({ createdAt, action, summary }), { expirationTtl: 60 * 60 * 24 * 90 });
+  } catch (error) { console.error("Failed to write admin audit event", error); }
+}
+
+async function auditLog(request, env, cors) {
+  if (!authorized(request, env)) return json({ error: "未授权：请重新登录" }, 401, cors);
+  if (!env.ADMIN_AUDIT) return json({ error: "尚未绑定 ADMIN_AUDIT KV；请按 README 配置审计日志存储" }, 503, cors);
+  const limit = Math.min(100, Math.max(1, Number(new URL(request.url).searchParams.get("limit") || 50)));
+  let cursor;
+  const keys = [];
+  for (let page = 0; page < 10; page++) {
+    const result = await env.ADMIN_AUDIT.list({ prefix: "admin-audit:", limit: 1000, ...(cursor ? { cursor } : {}) });
+    keys.push(...result.keys);
+    if (result.list_complete) break;
+    cursor = result.cursor;
+  }
+  keys.sort((a, b) => b.name.localeCompare(a.name));
+  const entries = await Promise.all(keys.slice(0, limit).map(async key => {
+    try { return JSON.parse(await env.ADMIN_AUDIT.get(key.name)); } catch { return null; }
+  }));
+  return json({ entries: entries.filter(Boolean) }, 200, cors);
+}
+
+async function resolveHost(request, env, cors) {
+  if (!authorized(request, env)) return json({ error: "未授权：请重新登录" }, 401, cors);
+  const raw = new URL(request.url).searchParams.get("host") || "";
+  if (/[\s/:?#@]/.test(raw)) return json({ error: "只接受域名，不要填写协议、路径、端口或查询参数" }, 400, cors);
+  let host;
+  try { host = new URL(`https://${raw}`).hostname.toLowerCase(); } catch { return json({ error: "请输入有效域名" }, 400, cors); }
+  if (host.length > 253 || !/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) {
+    return json({ error: "只支持有效的公共域名，不接受 IP、URL 或端口" }, 400, cors);
+  }
+  const query = async type => {
+    const started = Date.now();
+    const endpoint = new URL("https://cloudflare-dns.com/dns-query");
+    endpoint.searchParams.set("name", host);
+    endpoint.searchParams.set("type", type);
+    const response = await fetch(endpoint, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`DNS ${type} 查询返回 HTTP ${response.status}`);
+    const payload = await response.json();
+    return { addresses: (payload.Answer || []).filter(item => item.type === (type === "A" ? 1 : 28)).map(item => item.data), elapsedMs: Date.now() - started, status: payload.Status };
+  };
+  try {
+    const [a, aaaa] = await Promise.all([query("A"), query("AAAA")]);
+    return json({ host, a, aaaa, checkedAt: new Date().toISOString() }, 200, cors);
+  } catch (error) { return json({ error: error.message || "DNS 查询失败" }, 502, cors); }
 }
 
 export default {
@@ -215,7 +268,9 @@ export default {
     try {
       if (url.pathname === "/api/health" && request.method === "GET") return json({ ok: true, service: "am-tunnel-admin-api" }, 200, cors);
       if (url.pathname === "/api/session" && request.method === "GET") {
-        return authorized(request, env) ? json({ ok: true }, 200, cors) : json({ error: "管理令牌无效" }, 401, cors);
+        if (!authorized(request, env)) return json({ error: "管理令牌无效" }, 401, cors);
+        await recordAudit(env, "session.login", "Admin session authenticated");
+        return json({ ok: true }, 200, cors);
       }
       if (url.pathname === "/api/network" && request.method === "GET") {
         const cf = request.cf || {};
@@ -224,6 +279,8 @@ export default {
       if (url.pathname === "/api/subscriptions/fetch" && request.method === "POST") return await fetchSubscriptions(request, env, cors);
       if (url.pathname === "/api/usage" && request.method === "GET") return await usage(request, env, cors);
       if (url.pathname === "/api/tunnel/config") return await tunnelConfig(request, env, cors);
+      if (url.pathname === "/api/audit" && request.method === "GET") return await auditLog(request, env, cors);
+      if (url.pathname === "/api/diagnostics/dns" && request.method === "GET") return await resolveHost(request, env, cors);
       return json({ error: "Not found" }, 404, cors);
     } catch (error) {
       return json({ error: error.message || "请求失败" }, 400, cors);
