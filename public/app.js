@@ -523,7 +523,12 @@ function syncEdtConfigEditor() {
   const tree = document.querySelector('#edt-structured-config');
   tree.replaceChildren();
   if (!edtAdminConfig || typeof edtAdminConfig !== 'object' || Array.isArray(edtAdminConfig) || !Object.keys(edtAdminConfig).length) {
-    const hint = document.createElement('span'); hint.className = 'edt-placeholder'; hint.textContent = '导入或读取配置后，这里会按 EDT 配置分组显示所有字段。'; tree.append(hint); return;
+    const hint = document.createElement('span'); hint.className = 'edt-placeholder'; hint.textContent = '导入或读取配置后，这里会按 EDT 配置分组显示所有字段。'; tree.append(hint);
+    document.querySelector('#edt-config-json').value = '{}';
+    for (const selector of ['#edt-tg-token', '#edt-tg-chat', '#edt-cf-account', '#edt-cf-token', '#edt-cf-email', '#edt-cf-global-key', '#edt-cf-usage-api']) document.querySelector(selector).value = '';
+    document.querySelector('#edt-tg-enabled').checked = false;
+    document.querySelector('#edt-snippet-uuid').value = '';
+    return;
   }
   const build = (object, path, depth) => {
     const group = document.createElement('div');
@@ -558,6 +563,13 @@ function syncEdtConfigEditor() {
   document.querySelector('#edt-config-json').value = JSON.stringify(edtAdminConfig, null, 2);
   document.querySelector('#edt-tg-token').value = edtAdminConfig?.TG?.BotToken || '';
   document.querySelector('#edt-tg-chat').value = edtAdminConfig?.TG?.ChatID || '';
+  document.querySelector('#edt-tg-enabled').checked = Boolean(edtAdminConfig?.TG?.启用);
+  document.querySelector('#edt-snippet-uuid').value = String(edtAdminConfig.UUID || '').split(',')[0].trim();
+  document.querySelector('#edt-cf-account').value = edtAdminConfig?.CF?.AccountID || '';
+  document.querySelector('#edt-cf-token').value = edtAdminConfig?.CF?.APIToken || '';
+  document.querySelector('#edt-cf-email').value = edtAdminConfig?.CF?.Email || '';
+  document.querySelector('#edt-cf-global-key').value = edtAdminConfig?.CF?.GlobalAPIKey || '';
+  document.querySelector('#edt-cf-usage-api').value = edtAdminConfig?.CF?.UsageAPI || '';
   const edtProtocol = String(edtAdminConfig['协议类型'] || edtAdminConfig.PROT_TYPE || '').toLowerCase();
   const hostList = Array.isArray(edtAdminConfig.HOSTS) ? edtAdminConfig.HOSTS : String(edtAdminConfig.HOST || '').split(',');
   const baseHost = edtAdminConfig.HOST || hostList[0] || '';
@@ -673,12 +685,96 @@ document.querySelector('#edt-refresh-network').addEventListener('click', async (
     ].join('\n');
   } catch (error) { output.textContent = error.message; }
 });
+document.querySelector('#edt-lookup-ip').addEventListener('click', async () => {
+  const output = document.querySelector('#edt-geo-result');
+  const map = document.querySelector('#edt-geo-map');
+  output.textContent = '正在查询 IP 情报…'; map.hidden = true; map.removeAttribute('src');
+  try {
+    let ip = document.querySelector('#edt-geo-ip').value.trim();
+    if (!ip) {
+      const { network } = await apiRequest('/api/v1/edt/network');
+      ip = network.ip;
+    }
+    if (!ip) throw new Error('无法获得 IP 地址。');
+    let data;
+    try {
+      const response = await fetch(`https://api.ipapi.is/?q=${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(9000) });
+      if (!response.ok) throw new Error(`ipapi.is HTTP ${response.status}`);
+      data = await response.json();
+    } catch (firstError) {
+      const response = await fetch(`https://api.090227.xyz/api/ipapi?ip=${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(9000) });
+      if (!response.ok) throw firstError;
+      data = await response.json();
+    }
+    const location = data.location || data;
+    const asn = data.asn || {};
+    const lat = Number(location.latitude ?? data.latitude ?? data.lat);
+    const lon = Number(location.longitude ?? data.longitude ?? data.lon);
+    const rows = [
+      `IP：${ip}`, `国家/地区：${location.country ?? data.country ?? data.country_name ?? '—'} ${location.country_code ?? data.country_code ?? ''}`,
+      `城市：${[location.state ?? data.region, location.city ?? data.city].filter(Boolean).join(' / ') || '—'}`,
+      `ASN：${asn.asn ?? data.asn ?? '—'} ${asn.org ?? asn.name ?? data.org ?? data.isp ?? ''}`,
+      `坐标：${Number.isFinite(lat) && Number.isFinite(lon) ? `${lat}, ${lon}` : '—'}`
+    ];
+    output.textContent = rows.join('\n');
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      const delta = 0.12;
+      const src = new URL('https://www.openstreetmap.org/export/embed.html');
+      src.searchParams.set('bbox', `${lon - delta},${lat - delta},${lon + delta},${lat + delta}`);
+      src.searchParams.set('layer', 'mapnik'); src.searchParams.set('marker', `${lat},${lon}`);
+      map.src = src.href; map.hidden = false;
+    }
+  } catch (error) { output.textContent = `查询失败：${error.message}`; }
+});
 document.querySelector('#edt-verify-cf').addEventListener('click', async () => {
   const output = document.querySelector('#edt-cf-result'); output.textContent = '正在验证…';
   try {
-    const result = await apiRequest('/api/v1/edt/cloudflare/verify', { method: 'POST', body: '{}' });
+    const result = await apiRequest('/api/v1/edt/cloudflare/verify', { method: 'POST', body: JSON.stringify({ credentials: {
+      AccountID: document.querySelector('#edt-cf-account').value.trim(),
+      APIToken: document.querySelector('#edt-cf-token').value.trim(),
+      Email: document.querySelector('#edt-cf-email').value.trim(),
+      GlobalAPIKey: document.querySelector('#edt-cf-global-key').value.trim()
+    } }) });
     output.textContent = result.message;
   } catch (error) { output.textContent = error.message; }
+});
+async function persistEdtAdminConfig(statusText) {
+  const result = await apiRequest('/api/v1/edt/config', { method: 'PUT', body: JSON.stringify(edtAdminConfig) });
+  edtAdminConfig = result.config || edtAdminConfig;
+  syncEdtConfigEditor();
+  setEdtConfigStatus(statusText);
+}
+document.querySelector('#edt-save-cf').addEventListener('click', async () => {
+  edtAdminConfig.CF = {
+    ...(edtAdminConfig.CF || {}),
+    AccountID: document.querySelector('#edt-cf-account').value.trim() || null,
+    APIToken: document.querySelector('#edt-cf-token').value.trim() || null,
+    Email: document.querySelector('#edt-cf-email').value.trim() || null,
+    GlobalAPIKey: document.querySelector('#edt-cf-global-key').value.trim() || null,
+    UsageAPI: document.querySelector('#edt-cf-usage-api').value.trim() || null
+  };
+  try { await persistEdtAdminConfig('Cloudflare 账号设置已保存。'); }
+  catch (error) { setEdtConfigStatus(error.message, true); }
+});
+document.querySelector('#edt-clear-cf').addEventListener('click', async () => {
+  delete edtAdminConfig.CF;
+  try { await persistEdtAdminConfig('Cloudflare 账号设置已清除。'); }
+  catch (error) { setEdtConfigStatus(error.message, true); }
+});
+document.querySelector('#edt-save-tg').addEventListener('click', async () => {
+  edtAdminConfig.TG = {
+    ...(edtAdminConfig.TG || {}),
+    启用: document.querySelector('#edt-tg-enabled').checked,
+    BotToken: document.querySelector('#edt-tg-token').value.trim(),
+    ChatID: document.querySelector('#edt-tg-chat').value.trim()
+  };
+  try { await persistEdtAdminConfig('Telegram 通知设置已保存。'); }
+  catch (error) { setEdtConfigStatus(error.message, true); }
+});
+document.querySelector('#edt-clear-tg').addEventListener('click', async () => {
+  delete edtAdminConfig.TG;
+  try { await persistEdtAdminConfig('Telegram 设置已清除。'); }
+  catch (error) { setEdtConfigStatus(error.message, true); }
 });
 document.querySelector('#edt-test-telegram').addEventListener('click', async () => {
   try {
@@ -702,6 +798,118 @@ document.querySelector('#edt-check-proxy').addEventListener('click', async () =>
     output.textContent = result.success ? `连接成功 · IP ${result.ip} · 区域 ${result.loc} · ${result.responseTime} ms` : `连接失败 · ${result.error} · ${result.responseTime} ms`;
   } catch (error) { output.textContent = error.message; }
 });
+let edtProxyLibrary = [];
+const edtProxyChecks = new Map();
+const edtProxyLibraryUrls = {
+  socks5: 'https://raw.githubusercontent.com/EDT-Pages/Proxy-List/main/data/socks5.json',
+  http: 'https://raw.githubusercontent.com/EDT-Pages/Proxy-List/main/data/http.json',
+  https: 'https://raw.githubusercontent.com/EDT-Pages/Proxy-List/main/data/https.json'
+};
+document.querySelector('#edt-load-proxy-library').addEventListener('click', async () => {
+  const type = document.querySelector('#edt-proxy-library-type').value;
+  const status = document.querySelector('#edt-proxy-library-status'); status.textContent = '正在加载公开代理列表…';
+  try {
+    const rows = JSON.parse(await fetchEdtText(edtProxyLibraryUrls[type]));
+    if (!Array.isArray(rows)) throw new Error('代理列表格式不正确。');
+    edtProxyLibrary = rows.filter(row => row && typeof row.proxy === 'string' && row.proxy.trim());
+    edtProxyChecks.clear();
+    const countryMap = new Map();
+    for (const row of edtProxyLibrary) {
+      const code = String(row.country || 'ZZ');
+      if (!countryMap.has(code)) countryMap.set(code, []);
+      countryMap.get(code).push(row);
+    }
+    const countries = [...countryMap.keys()].sort();
+    const select = document.querySelector('#edt-proxy-country'); select.replaceChildren(new Option('选择国家/地区', ''));
+    for (const country of countries) {
+      const row = countryMap.get(country)[0];
+      const count = countryMap.get(country).length;
+      select.add(new Option(`${row?.country_emoji || ''} ${row?.country_cn || row?.country_en || country} · ${country} (${count})`, country));
+    }
+    document.querySelector('#edt-proxy-candidate').replaceChildren(new Option('先选择国家/地区', ''));
+    status.textContent = `已载入 ${edtProxyLibrary.length} 个 ${type.toUpperCase()} 代理，分布于 ${countries.length} 个地区。`
+      + (type === 'https' ? ' 当前 Worker 检测器尚未实现 HTTPS CONNECT 的代理端 TLS。' : '');
+  } catch (error) { status.textContent = `公开列表加载失败：${error.message}`; }
+});
+document.querySelector('#edt-proxy-country').addEventListener('change', event => {
+  const country = event.currentTarget.value;
+  const type = document.querySelector('#edt-proxy-library-type').value;
+  document.querySelector('#edt-proxy-type').value = type;
+  renderEdtProxyCandidates(country);
+});
+function renderEdtProxyCandidates(country) {
+  const type = document.querySelector('#edt-proxy-library-type').value;
+  const select = document.querySelector('#edt-proxy-candidate');
+  const rows = edtProxyLibrary.map((row, index) => ({ row, index, check: edtProxyChecks.get(`${type}:${row.proxy}`) }))
+    .filter(item => String(item.row.country || 'ZZ') === country)
+    .sort((a, b) => Number(Boolean(b.check?.success)) - Number(Boolean(a.check?.success))
+      || Number(a.check?.responseTime ?? Infinity) - Number(b.check?.responseTime ?? Infinity));
+  select.replaceChildren(new Option(rows.length ? `${rows.length} 个代理 · 选择` : '本地区无节点', ''));
+  for (const { row, index, check } of rows) {
+    const state = check ? (check.success ? `✅ ${check.responseTime}ms · ${check.loc || ''}` : '❌ 不可用') : '未测速';
+    const place = [row.city, row.asn && `AS${row.asn}`, row.asOrganization].filter(Boolean).join(' · ');
+    select.add(new Option(`${state} · ${place || country} · ${row.proxy}`, String(index)));
+  }
+  updateProxyExitMapButton();
+}
+function updateProxyExitMapButton() {
+  const value = document.querySelector('#edt-proxy-candidate').value;
+  const type = document.querySelector('#edt-proxy-library-type').value;
+  const row = value === '' ? null : edtProxyLibrary[Number(value)];
+  const check = row && edtProxyChecks.get(`${type}:${row.proxy}`);
+  document.querySelector('#edt-map-proxy-exit').disabled = !check?.success || !check.ip;
+}
+document.querySelector('#edt-proxy-library-type').addEventListener('change', () => {
+  document.querySelector('#edt-proxy-type').value = document.querySelector('#edt-proxy-library-type').value;
+  renderEdtProxyCandidates(document.querySelector('#edt-proxy-country').value);
+});
+document.querySelector('#edt-proxy-candidate').addEventListener('change', updateProxyExitMapButton);
+document.querySelector('#edt-test-proxy-region').addEventListener('click', async () => {
+  const type = document.querySelector('#edt-proxy-library-type').value;
+  const country = document.querySelector('#edt-proxy-country').value;
+  const status = document.querySelector('#edt-proxy-library-status');
+  if (!country) { status.textContent = '请先选择国家/地区。'; return; }
+  if (!document.querySelector('#api-url').value.trim() || !document.querySelector('#admin-token').value.trim()) { status.textContent = '批量测速需要先填写 Worker 地址和管理令牌。'; return; }
+  if (!['socks5', 'http'].includes(type)) { status.textContent = '当前检测服务只实现 SOCKS5 和 HTTP CONNECT；HTTPS/TURN/SSTP 需单独增加握手检测适配。'; return; }
+  const candidates = edtProxyLibrary.filter(row => String(row.country || 'ZZ') === country).slice(0, 40);
+  if (!candidates.length) { status.textContent = '本地区没有可检测代理。'; return; }
+  const button = document.querySelector('#edt-test-proxy-region'); button.disabled = true;
+  let index = 0, finished = 0;
+  status.textContent = `正在并发检测 ${country} 的 ${candidates.length} 个代理…`;
+  await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
+    while (index < candidates.length) {
+      const candidate = candidates[index++];
+      try {
+        const check = await apiRequest('/api/v1/edt/proxy/check', { method: 'POST', body: JSON.stringify({ protocol: type, address: candidate.proxy }) });
+        edtProxyChecks.set(`${type}:${candidate.proxy}`, check);
+      } catch (error) { edtProxyChecks.set(`${type}:${candidate.proxy}`, { success: false, error: error.message }); }
+      finished += 1; status.textContent = `${country} 代理测速：${finished}/${candidates.length}`;
+    }
+  }));
+  button.disabled = false;
+  renderEdtProxyCandidates(country);
+  const good = candidates.map(row => edtProxyChecks.get(`${type}:${row.proxy}`)).filter(item => item?.success);
+  status.textContent = `测速完成：${good.length}/${candidates.length} 个可用。已按延迟排序；单次最多检测 40 个。`;
+  const first = document.querySelector('#edt-proxy-candidate');
+  if (good.length) { const firstOption = [...first.options].find(option => option.value !== '' && edtProxyChecks.get(`${type}:${edtProxyLibrary[Number(option.value)].proxy}`)?.success); if (firstOption) first.value = firstOption.value; }
+  updateProxyExitMapButton();
+});
+document.querySelector('#edt-map-proxy-exit').addEventListener('click', () => {
+  const row = edtProxyLibrary[Number(document.querySelector('#edt-proxy-candidate').value)];
+  const check = row && edtProxyChecks.get(`${document.querySelector('#edt-proxy-library-type').value}:${row.proxy}`);
+  if (!check?.ip) return;
+  document.querySelector('#edt-geo-ip').value = check.ip;
+  document.querySelector('#edt-lookup-ip').click();
+  document.querySelector('#edt-geo-result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+document.querySelector('#edt-use-proxy-candidate').addEventListener('click', () => {
+  const selectedValue = document.querySelector('#edt-proxy-candidate').value;
+  const selected = selectedValue === '' ? null : edtProxyLibrary[Number(selectedValue)];
+  if (!selected) { document.querySelector('#edt-proxy-result').textContent = '请先加载列表并选择代理节点。'; return; }
+  document.querySelector('#edt-proxy-type').value = document.querySelector('#edt-proxy-library-type').value;
+  document.querySelector('#edt-proxy-address').value = selected.proxy;
+  document.querySelector('#edt-proxy-result').textContent = '已填入选择的公开代理；点击上面的检测按钮验证后再使用。';
+});
 document.querySelector('#edt-apply-proxy').addEventListener('click', () => {
   const type = document.querySelector('#edt-proxy-type').value;
   const address = document.querySelector('#edt-proxy-address').value.trim();
@@ -712,27 +920,68 @@ document.querySelector('#edt-apply-proxy').addEventListener('click', () => {
   syncEdtConfigEditor();
   setEdtConfigStatus('SOCKS5 已写入 EDT 配置；点击“保存完整配置”持久化，节点预览会使用该地址。');
 });
+let edtOptimizeResults = [];
 document.querySelector('#edt-optimize-ips').addEventListener('click', async () => {
   const output = document.querySelector('#edt-optimize-result'); output.textContent = '正在从订阅 Worker 边缘位置测速…';
   try {
     const addresses = document.querySelector('#edt-normal-ips').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 20);
     const result = await apiRequest('/api/v1/edt/ip/optimize', { method: 'POST', body: JSON.stringify({ addresses, port: Number(document.querySelector('#edt-optimize-port').value) }) });
+    edtOptimizeResults = result.results || [];
+    document.querySelector('#edt-export-optimize-csv').disabled = !edtOptimizeResults.length;
     output.textContent = result.results.map(item => item.success ? `${item.host}:${item.port}  ${item.loc}  ${item.responseTime} ms` : `${item.host}:${item.port}  失败：${item.error}`).join('\n') || '没有可用测速结果。';
     const reachable = result.results.filter(item => item.success);
     if (reachable.length) document.querySelector('#edt-normal-ips').value = reachable.map(item => `${item.host}:${item.port}#${item.loc} ${item.responseTime}ms`).join('\n');
   } catch (error) { output.textContent = error.message; }
 });
-async function refreshEdtLogs() {
+document.querySelector('#edt-export-optimize-csv').addEventListener('click', () => {
+  if (!edtOptimizeResults.length) return;
+  const quote = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  const rows = [['host', 'port', 'success', 'ip', 'loc', 'responseTimeMs', 'error'], ...edtOptimizeResults.map(item => [item.host, item.port, item.success, item.ip, item.loc, item.responseTime, item.error])];
+  download(`edt-ip-optimization-${new Date().toISOString().slice(0, 10)}.csv`, `\uFEFF${rows.map(row => row.map(quote).join(',')).join('\r\n')}`, 'text/csv;charset=utf-8');
+});
+let edtLogOffset = 0;
+let edtLogTotal = 0;
+const edtLogPageSize = 20;
+function edtLogValue(row, lower, upper) { return row[lower] ?? row[upper] ?? ''; }
+function renderEdtLogTable(logs) {
+  const wrap = document.querySelector('#edt-logs-result'); wrap.replaceChildren();
+  if (!logs.length) { wrap.textContent = '暂无匹配日志'; return; }
+  const table = document.createElement('table'); table.className = 'edt-log-table';
+  const labels = ['时间', 'IP', '地区', 'ASN', '操作', 'URL / 格式', 'UA'];
+  const thead = document.createElement('thead'), headRow = document.createElement('tr');
+  for (const label of labels) { const th = document.createElement('th'); th.textContent = label; headRow.append(th); }
+  thead.append(headRow); table.append(thead);
+  const tbody = document.createElement('tbody');
+  for (const row of logs) {
+    const tr = document.createElement('tr');
+    let time = edtLogValue(row, 'at', 'TIME');
+    if (typeof time === 'number') time = new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+    const values = [time, edtLogValue(row, 'ip', 'IP'), edtLogValue(row, 'country', 'CC'), edtLogValue(row, 'asn', 'ASN'), edtLogValue(row, 'action', 'TYPE'), edtLogValue(row, 'url', 'URL'), edtLogValue(row, 'userAgent', 'UA')];
+    for (const value of values) { const td = document.createElement('td'); td.textContent = String(value || '—'); tr.append(td); }
+    tbody.append(tr);
+  }
+  table.append(tbody); wrap.append(table);
+}
+async function refreshEdtLogs(resetOffset = false) {
   const output = document.querySelector('#edt-logs-result');
+  if (resetOffset) edtLogOffset = 0;
   output.textContent = '正在加载…';
   try {
-    const { logs } = await apiRequest('/api/v1/edt/logs');
-    output.textContent = logs.length ? logs.map(row => `${row.at || ''}  ${row.action || ''}${row.count == null ? '' : `  (${row.count})`}`).join('\n') : '暂无日志';
+    const params = new URLSearchParams({ offset: String(edtLogOffset), limit: String(edtLogPageSize), q: document.querySelector('#edt-log-search').value.trim(), action: document.querySelector('#edt-log-action').value });
+    const { logs, total } = await apiRequest(`/api/v1/edt/logs?${params}`);
+    edtLogTotal = total || 0; renderEdtLogTable(logs || []);
+    document.querySelector('#edt-log-page-status').textContent = edtLogTotal ? `${edtLogOffset + 1}–${Math.min(edtLogOffset + logs.length, edtLogTotal)} / ${edtLogTotal}` : '0 条日志';
+    document.querySelector('#edt-log-prev').disabled = edtLogOffset <= 0;
+    document.querySelector('#edt-log-next').disabled = edtLogOffset + edtLogPageSize >= edtLogTotal;
   } catch (error) { output.textContent = error.message; }
 }
 document.querySelector('#edt-refresh-logs').addEventListener('click', refreshEdtLogs);
+document.querySelector('#edt-log-search').addEventListener('input', () => { window.clearTimeout(window.edtLogsSearchTimer); window.edtLogsSearchTimer = window.setTimeout(() => refreshEdtLogs(true), 220); });
+document.querySelector('#edt-log-action').addEventListener('change', () => refreshEdtLogs(true));
+document.querySelector('#edt-log-prev').addEventListener('click', () => { edtLogOffset = Math.max(0, edtLogOffset - edtLogPageSize); refreshEdtLogs(); });
+document.querySelector('#edt-log-next').addEventListener('click', () => { if (edtLogOffset + edtLogPageSize < edtLogTotal) { edtLogOffset += edtLogPageSize; refreshEdtLogs(); } });
 document.querySelector('#edt-clear-logs').addEventListener('click', async () => {
-  try { await apiRequest('/api/v1/edt/logs', { method: 'DELETE' }); await refreshEdtLogs(); }
+  try { await apiRequest('/api/v1/edt/logs', { method: 'DELETE' }); edtLogOffset = 0; await refreshEdtLogs(); }
   catch (error) { setEdtConfigStatus(error.message, true); }
 });
 document.querySelector('#edt-generate-snippet').addEventListener('click', async () => {
@@ -753,9 +1002,264 @@ document.querySelector('#edt-generate-snippet').addEventListener('click', async 
 });
 document.querySelector('#edt-copy-snippet').addEventListener('click', event => copyText(document.querySelector('#edt-snippet-output').value, event.currentTarget));
 document.querySelector('#edt-download-snippet').addEventListener('click', () => download('am-cf-tunnel-snippet.js', document.querySelector('#edt-snippet-output').value, 'text/javascript;charset=utf-8'));
+document.querySelector('#edt-generate-edt-snippet').addEventListener('click', async () => {
+  const status = document.querySelector('#edt-edt-snippet-status');
+  const uuid = document.querySelector('#edt-snippet-uuid').value.trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) { status.textContent = '请填写有效的 UUID。'; return; }
+  status.textContent = '正在下载 EDT Snippet 内核和字典…';
+  for (const selector of ['#edt-copy-edt-snippet', '#edt-download-edt-snippet']) document.querySelector(selector).disabled = true;
+  try {
+    const [source, dictionaryText] = await Promise.all([
+      fetchEdtText('https://raw.githubusercontent.com/EDT-Pages/EDT.min.js/Snippets/EDT.min.js', 20000),
+      fetchEdtText('https://raw.githubusercontent.com/EDT-Pages/EDT.min.js/Snippets/字典.json', 20000)
+    ]);
+    const code = buildEdtSnippet(uuid, source, JSON.parse(dictionaryText));
+    document.querySelector('#edt-edt-snippet-output').value = code;
+    status.textContent = `已生成 EDT UUID 专属 Snippet（${code.length.toLocaleString()} 字符）。源码和字典来自 EDT 上游；生成代码只保存在此页面。`;
+    document.querySelector('#edt-copy-edt-snippet').disabled = false;
+    document.querySelector('#edt-download-edt-snippet').disabled = false;
+  } catch (error) { status.textContent = `生成失败：${error.message}`; }
+});
+document.querySelector('#edt-copy-edt-snippet').addEventListener('click', event => copyText(document.querySelector('#edt-edt-snippet-output').value, event.currentTarget));
+document.querySelector('#edt-download-edt-snippet').addEventListener('click', () => download('edt-uuid-snippet.js', document.querySelector('#edt-edt-snippet-output').value, 'text/javascript;charset=utf-8'));
 document.querySelector('[data-view="edt-admin"]').addEventListener('click', () => {
   void loadEdtIpList('normal', '#edt-normal-ips');
   void loadEdtIpList('proxy', '#edt-proxy-ips');
   void refreshEdtLogs();
   document.querySelector('#edt-refresh-network').click();
+  if (!edtTemplates) document.querySelector('#edt-load-templates').click();
+  if (!edtFaq.length) document.querySelector('#edt-load-faq').click();
+  if (!edtBestCfProjects.length) document.querySelector('#edt-load-bestcf-tools').click();
+});
+
+// EDT template wizard: preserve the upstream condition → template matching model.
+const edtTemplateUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/main/json/edt-node-config.json';
+const edtFaqUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/refs/heads/main/json/edt-qa.json';
+const edtChangelogUrl = 'https://raw.githubusercontent.com/cmliu/edgetunnel/refs/heads/main/CHANGELOG';
+const edtWorkerSourceUrl = 'https://raw.githubusercontent.com/cmliu/edgetunnel/main/_worker.js';
+const edtBestCfToolsUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/refs/heads/main/json/best-cf-tools.json';
+let edtTemplates = null;
+let edtFaq = [];
+let edtFaqFilter = '';
+let edtBestCfProjects = [];
+let edtBestCfFilter = 'all';
+
+function mergeEdtTemplate(target, source) {
+  for (const [key, incoming] of Object.entries(source || {})) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key) || incoming === undefined) continue;
+    const existing = target[key];
+    const plain = value => value && typeof value === 'object' && !Array.isArray(value);
+    if (plain(existing) && plain(incoming)) mergeEdtTemplate(existing, incoming);
+    else target[key] = JSON.parse(JSON.stringify(incoming));
+  }
+  return target;
+}
+
+async function fetchEdtText(url, timeout = 12000) {
+  const response = await fetch(`${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}`, { signal: AbortSignal.timeout(timeout), cache: 'no-store' });
+  if (!response.ok) throw new Error(`上游返回 HTTP ${response.status}`);
+  return response.text();
+}
+
+// SHA-224 follows the standard SHA-256 compression function with SHA-224 IV/output.
+function sha224(value) {
+  const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  const rotr = (n, bits) => (n >>> bits) | (n << (32 - bits));
+  const bytes = new TextEncoder().encode(String(value));
+  const bitLength = bytes.length * 8;
+  const paddedLength = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLength); padded.set(bytes); padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer); view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000)); view.setUint32(paddedLength - 4, bitLength >>> 0);
+  const h = [0xc1059ed8,0x367cd507,0x3070dd17,0xf70e5939,0xffc00b31,0x68581511,0x64f98fa7,0xbefa4fa4];
+  for (let offset = 0; offset < paddedLength; offset += 64) {
+    const w = new Uint32Array(64);
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 64; i++) { const s0 = rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15] >>> 3); const s1 = rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2] >>> 10); w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0; }
+    let [a,b,c,d,e,f,g,hh] = h;
+    for (let i = 0; i < 64; i++) { const s1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25); const ch = (e & f) ^ (~e & g); const t1 = (hh + s1 + ch + K[i] + w[i]) >>> 0; const s0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22); const maj = (a & b) ^ (a & c) ^ (b & c); const t2 = (s0 + maj) >>> 0; hh=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0; }
+    h[0]=(h[0]+a)>>>0;h[1]=(h[1]+b)>>>0;h[2]=(h[2]+c)>>>0;h[3]=(h[3]+d)>>>0;h[4]=(h[4]+e)>>>0;h[5]=(h[5]+f)>>>0;h[6]=(h[6]+g)>>>0;h[7]=(h[7]+hh)>>>0;
+  }
+  return h.slice(0,7).map(word => word.toString(16).padStart(8,'0')).join('');
+}
+
+function shuffleValues(values) {
+  const result = [...values];
+  for (let i = result.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [result[i], result[j]] = [result[j], result[i]]; }
+  return result;
+}
+
+function buildEdtSnippet(uuid, source, dictionaryData) {
+  const credentialLine = /(const\s+userID\s*=\s*["'])([^"']*)(["']\s*,\s*Password\s*=\s*["'])([^"']*)(["']\s*;)/;
+  if (!credentialLine.test(source)) throw new Error('上游 Snippet 内核中没有找到 userID/Password 配置项。');
+  let result = source.replace(credentialLine, `$1${uuid}$3${sha224(uuid)}$5`);
+  const allChars = [...new Set((dictionaryData.ALL || []).filter(item => typeof item === 'string' && item).map(item => item[0]))];
+  const edtChars = [...new Set((dictionaryData.EDT || []).filter(item => typeof item === 'string' && item).map(item => item[0]))];
+  if (!allChars.length || !edtChars.length || allChars.length < edtChars.length) throw new Error('上游 Snippet 字典无效。');
+  const shuffled = shuffleValues(allChars), replacements = new Map(edtChars.map((char, index) => [char, shuffled[index]]));
+  result = [...result].map(char => replacements.get(char) || char).join('');
+  const unicodeLiteral = literal => [...literal].map((char, index) => index === 0 || Math.random() < 0.5 ? `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}` : char).join('');
+  result = result.replace(/cloudflare:sockets/g, () => unicodeLiteral('cloudflare:sockets'));
+  result = result.replace(/proxyip\.cmliussss\.net/g, () => unicodeLiteral('proxyip.cmliussss.net'.split('').map(char => Math.random() < 0.5 ? char.toUpperCase() : char.toLowerCase()).join('')));
+  return result.replace(/^\t+/gm, tabs => [...tabs].filter(() => Math.random() >= 0.5).join(''));
+}
+
+document.querySelector('#edt-load-templates').addEventListener('click', async () => {
+  const status = document.querySelector('#edt-template-status');
+  status.textContent = '正在读取 EDT 节点模板…';
+  try {
+    const data = JSON.parse(await fetchEdtText(edtTemplateUrl));
+    if (!Array.isArray(data['节点配置模板']) || !Array.isArray(data['节点配置条件'])) throw new Error('模板数据格式不符合 EDT 结构。');
+    edtTemplates = data;
+    status.textContent = `模板已载入：${data['节点配置模板'].length} 个候选，数据版本 ${data.version || data.VERSION || '上游最新'}。`;
+  } catch (error) { status.textContent = `模板载入失败：${error.message}。可稍后重试。`; }
+});
+
+document.querySelector('#edt-match-templates').addEventListener('click', () => {
+  const status = document.querySelector('#edt-template-status');
+  const results = document.querySelector('#edt-template-results');
+  if (!edtTemplates) { status.textContent = '请先加载模板。'; return; }
+  const deployment = document.querySelector('#edt-deploy-type').value;
+  if (!deployment) { status.textContent = '请先选择 Workers 或 Pages。'; return; }
+  const customDomain = document.querySelector('#edt-custom-domain').checked;
+  const grpc = deployment === 'workers' && customDomain && document.querySelector('#edt-grpc-enabled').checked;
+  const fields = { Worker: deployment === 'workers', '自定义域': customDomain, 'gRPC': grpc };
+  const matchedIds = new Set();
+  for (const condition of edtTemplates['节点配置条件']) {
+    const need = condition?.['必要条件'];
+    if (!need || typeof need !== 'object' || !Object.keys(need).length) continue;
+    if (Object.entries(need).every(([key, value]) => Object.hasOwn(fields, key) && fields[key] === value)) {
+      for (const id of condition['适配节点配置id'] || []) matchedIds.add(String(id));
+    }
+  }
+  const matched = edtTemplates['节点配置模板'].filter(item => item && matchedIds.has(String(item.id)));
+  results.replaceChildren();
+  status.textContent = matched.length ? `找到 ${matched.length} 个匹配模板。选择后仅更新本地 EDT 配置草稿。` : '没有找到匹配模板，请检查答案或稍后刷新上游模板。';
+  for (const item of matched) {
+    const card = document.createElement('article'); card.className = 'edt-template-card';
+    const title = document.createElement('h4'); title.textContent = item.name || `模板 ${item.id}`;
+    const desc = document.createElement('p'); desc.textContent = item['特点描述'] || '';
+    const tags = document.createElement('div'); tags.className = 'edt-template-tags';
+    for (const tag of Array.isArray(item['标签']) ? item['标签'] : []) { const badge = document.createElement('span'); badge.textContent = String(tag); tags.append(badge); }
+    const apply = makeButton('应用到配置草稿', 'button button-quiet');
+    apply.addEventListener('click', () => {
+      if (!item.config || typeof item.config !== 'object' || Array.isArray(item.config)) { status.textContent = '此模板没有可应用的配置对象。'; return; }
+      edtAdminConfig = mergeEdtTemplate(structuredClone(edtAdminConfig), item.config);
+      syncEdtConfigEditor();
+      status.textContent = `已将“${item.name || `模板 ${item.id}`}”合并到本地草稿；请检查字段并点击“保存完整配置”。`;
+    });
+    card.append(title, desc, tags, apply); results.append(card);
+  }
+});
+
+function normalizeEdtFaq(raw) {
+  let rows = raw;
+  if (rows && !Array.isArray(rows) && typeof rows === 'object') {
+    for (const key of ['常见问题', 'data', 'list', 'items', 'faq']) if (Array.isArray(rows[key])) { rows = rows[key]; break; }
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const question = String(row.Q ?? '').trim();
+    if (!question) return [];
+    const answers = (Array.isArray(row.A) ? row.A : [row.A]).map(value => String(value ?? '').trim()).filter(Boolean);
+    const rawTags = Array.isArray(row.tag) ? row.tag : [row.tag];
+    const tags = [...new Map(rawTags.map(value => String(value ?? '').trim()).filter(Boolean).map(value => [value.toLowerCase(), value])).values()];
+    return [{ question, answers, explanation: String(row.explanation ?? '').trim(), tags }];
+  });
+}
+
+function renderEdtFaq() {
+  const tags = document.querySelector('#edt-faq-tags');
+  const list = document.querySelector('#edt-faq-list');
+  const query = document.querySelector('#edt-faq-search').value.trim().toLowerCase();
+  const allTags = [...new Map(edtFaq.flatMap(row => row.tags).map(tag => [tag.toLowerCase(), tag])).values()];
+  tags.replaceChildren();
+  for (const value of ['', ...allTags]) {
+    const button = makeButton(value || `全部 (${edtFaq.length})`, 'button button-quiet edt-faq-chip');
+    button.setAttribute('aria-pressed', String(value.toLowerCase() === edtFaqFilter.toLowerCase()));
+    if (value) button.textContent = value;
+    button.addEventListener('click', () => { edtFaqFilter = value; renderEdtFaq(); });
+    tags.append(button);
+  }
+  list.replaceChildren();
+  const rows = edtFaq.map((item, index) => ({ item, index })).filter(({ item }) => {
+    const matchesTag = !edtFaqFilter || item.tags.some(tag => tag.toLowerCase() === edtFaqFilter.toLowerCase());
+    const haystack = [item.question, ...item.answers, item.explanation, ...item.tags].join(' ').toLowerCase();
+    return matchesTag && (!query || haystack.includes(query));
+  });
+  if (!rows.length) { const empty = document.createElement('div'); empty.className = 'edt-result'; empty.textContent = edtFaq.length ? '没有匹配的问题。' : 'FAQ 尚未载入。'; list.append(empty); return; }
+  for (const { item, index } of rows) {
+    const card = document.createElement('details'); card.className = 'edt-faq-card';
+    const summary = document.createElement('summary'); summary.textContent = `Q${index + 1} · ${item.question}`; card.append(summary);
+    for (const answer of item.answers) { const p = document.createElement('p'); p.textContent = answer; card.append(p); }
+    if (item.explanation) { const exp = document.createElement('details'); exp.className = 'edt-faq-explanation'; const expTitle = document.createElement('summary'); expTitle.textContent = '详细解析'; const p = document.createElement('p'); p.textContent = item.explanation; exp.append(expTitle, p); card.append(exp); }
+    if (item.tags.length) { const chips = document.createElement('div'); chips.className = 'edt-template-tags'; for (const tag of item.tags) { const badge = document.createElement('span'); badge.textContent = tag; chips.append(badge); } card.append(chips); }
+    list.append(card);
+  }
+}
+
+document.querySelector('#edt-load-faq').addEventListener('click', async () => {
+  const list = document.querySelector('#edt-faq-list'); list.textContent = '正在读取 EDT FAQ…';
+  try {
+    edtFaq = normalizeEdtFaq(JSON.parse(await fetchEdtText(edtFaqUrl)));
+    if (!edtFaq.length) throw new Error('FAQ 数据为空或格式无效。');
+    renderEdtFaq();
+  } catch (error) { list.textContent = `FAQ 载入失败：${error.message}。可稍后重试。`; }
+});
+document.querySelector('#edt-faq-search').addEventListener('input', renderEdtFaq);
+
+function renderBestCfTools() {
+  const list = document.querySelector('#edt-bestcf-list'); list.replaceChildren();
+  document.querySelectorAll('[data-bestcf-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bestcfFilter === edtBestCfFilter)));
+  const projects = edtBestCfProjects.map((project, index) => ({ project, index }))
+    .sort((a, b) => (Number(b.project.stars) || 0) - (Number(a.project.stars) || 0))
+    .filter(({ project }) => edtBestCfFilter === 'all' || (Array.isArray(project.ui) && project.ui.some(ui => String(ui).toLowerCase() === edtBestCfFilter)));
+  if (!projects.length) { list.textContent = '当前分类没有可展示的优选工具。'; return; }
+  for (const { project } of projects) {
+    const card = document.createElement('article'); card.className = 'edt-template-card';
+    const title = document.createElement('h4'); title.textContent = project.name || '未命名工具';
+    const desc = document.createElement('p'); desc.textContent = project.description || '';
+    const meta = document.createElement('div'); meta.className = 'edt-template-tags';
+    for (const value of [...(Array.isArray(project.ui) ? project.ui : []), ...(Array.isArray(project.platforms) ? project.platforms : [])]) {
+      const badge = document.createElement('span'); badge.textContent = String(value); meta.append(badge);
+    }
+    if (Number(project.stars) > 0) { const stars = document.createElement('span'); stars.textContent = `★ ${Number(project.stars).toLocaleString()}`; meta.append(stars); }
+    const linkValue = project.url || project.github || project.link;
+    let action;
+    try {
+      const link = new URL(String(linkValue || ''));
+      if (!['https:', 'http:'].includes(link.protocol) || link.username || link.password) continue;
+      action = document.createElement('a'); action.href = link.href; action.target = '_blank'; action.rel = 'noopener noreferrer'; action.className = 'button button-quiet'; action.textContent = '前往项目';
+    } catch { continue; }
+    card.append(title, desc, meta, action); list.append(card);
+  }
+}
+document.querySelector('#edt-load-bestcf-tools').addEventListener('click', async () => {
+  const status = document.querySelector('#edt-bestcf-status'); status.textContent = '正在读取工具目录…';
+  try {
+    const data = JSON.parse(await fetchEdtText(edtBestCfToolsUrl));
+    if (!Array.isArray(data.projects)) throw new Error('工具目录格式不正确。');
+    edtBestCfProjects = data.projects;
+    status.textContent = `已载入 ${edtBestCfProjects.length} 个工具，按 GitHub Star 数排序。`;
+    renderBestCfTools();
+  } catch (error) { status.textContent = `工具目录载入失败：${error.message}`; }
+});
+document.querySelectorAll('[data-bestcf-filter]').forEach(button => button.addEventListener('click', () => {
+  edtBestCfFilter = button.dataset.bestcfFilter;
+  renderBestCfTools();
+}));
+
+document.querySelector('#edt-load-changelog').addEventListener('click', async () => {
+  const output = document.querySelector('#edt-changelog-result'); output.textContent = '正在读取上游变更记录…';
+  try { output.textContent = await fetchEdtText(edtChangelogUrl); }
+  catch (error) { output.textContent = `变更记录读取失败：${error.message}`; }
+});
+document.querySelector('#edt-copy-worker').addEventListener('click', async event => {
+  const output = document.querySelector('#edt-changelog-result'); output.textContent = '正在读取最新 Worker 源码…';
+  try {
+    const source = await fetchEdtText(edtWorkerSourceUrl, 20000);
+    await navigator.clipboard.writeText(source);
+    output.textContent = `已复制上游 Worker 源码（${source.length.toLocaleString()} 字符）。`;
+    event.currentTarget.textContent = '已复制'; setTimeout(() => { event.currentTarget.textContent = '复制 Worker 源码'; }, 1400);
+  } catch (error) { output.textContent = `复制失败：${error.message}。浏览器可能不允许跨域访问剪贴板。`; }
 });
