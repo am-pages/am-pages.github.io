@@ -1067,8 +1067,6 @@ document.querySelector('[data-view="edt-admin"]').addEventListener('click', () =
 // EDT template wizard: preserve the upstream condition → template matching model.
 const edtTemplateUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/main/json/edt-node-config.json';
 const edtFaqUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/refs/heads/main/json/edt-qa.json';
-const edtChangelogUrl = 'https://raw.githubusercontent.com/cmliu/edgetunnel/refs/heads/main/CHANGELOG';
-const edtWorkerSourceUrl = 'https://raw.githubusercontent.com/cmliu/edgetunnel/main/_worker.js';
 const edtBestCfToolsUrl = 'https://raw.githubusercontent.com/cmliu/cmliu/refs/heads/main/json/best-cf-tools.json';
 let edtTemplates = null;
 let edtFaq = [];
@@ -1280,18 +1278,3 @@ document.querySelectorAll('[data-bestcf-filter]').forEach(button => button.addEv
   edtBestCfFilter = button.dataset.bestcfFilter;
   renderBestCfTools();
 }));
-
-document.querySelector('#edt-load-changelog').addEventListener('click', async () => {
-  const output = document.querySelector('#edt-changelog-result'); output.textContent = '正在读取上游变更记录…';
-  try { output.textContent = await fetchEdtText(edtChangelogUrl); }
-  catch (error) { output.textContent = `变更记录读取失败：${error.message}`; }
-});
-document.querySelector('#edt-copy-worker').addEventListener('click', async event => {
-  const output = document.querySelector('#edt-changelog-result'); output.textContent = '正在读取最新 Worker 源码…';
-  try {
-    const source = await fetchEdtText(edtWorkerSourceUrl, 20000);
-    await navigator.clipboard.writeText(source);
-    output.textContent = `已复制上游 Worker 源码（${source.length.toLocaleString()} 字符）。`;
-    event.currentTarget.textContent = '已复制'; setTimeout(() => { event.currentTarget.textContent = '复制 Worker 源码'; }, 1400);
-  } catch (error) { output.textContent = `复制失败：${error.message}。浏览器可能不允许跨域访问剪贴板。`; }
-});
