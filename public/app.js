@@ -61,6 +61,8 @@ function applyConfig(config = {}) {
     if (id === 'tls' || id === 'ech-enabled') fields[id].checked = Boolean(config[key]);
     else fields[id].value = String(config[key]);
   }
+  syncChoiceGroup('protocol');
+  syncChoiceGroup('fingerprint');
 }
 
 function parseNodes(value, defaultPort) {
@@ -353,10 +355,28 @@ form.addEventListener('submit', async event => {
   }
 });
 document.querySelectorAll('.nav-item').forEach(button => button.addEventListener('click', () => {
+  const target = document.querySelector(`#view-${button.dataset.view}`);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   document.querySelectorAll('.nav-item').forEach(item => item.classList.toggle('active', item === button));
-  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.dataset.panel === button.dataset.view));
 }));
 document.querySelectorAll('[data-goto]').forEach(button => button.addEventListener('click', () => document.querySelector(`[data-view="${button.dataset.goto}"]`).click()));
+
+function syncChoiceGroup(id) {
+  const value = document.getElementById(id)?.value;
+  document.querySelectorAll(`[data-choice-group="${id}"] [data-choice-value]`).forEach(button => {
+    const selected = button.dataset.choiceValue === value;
+    button.setAttribute('aria-checked', String(selected));
+    button.classList.toggle('selected', selected);
+  });
+}
+document.querySelectorAll('[data-choice-group] [data-choice-value]').forEach(button => button.addEventListener('click', () => {
+  const id = button.closest('[data-choice-group]').dataset.choiceGroup;
+  const input = document.getElementById(id);
+  input.value = button.dataset.choiceValue;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  syncChoiceGroup(id);
+}));
+document.querySelectorAll('[data-choice-group]').forEach(group => syncChoiceGroup(group.dataset.choiceGroup));
 
 document.querySelector('#save-config').addEventListener('click', async () => {
   try {
@@ -457,11 +477,17 @@ async function loadQrLibrary() {
 async function openQrModal() {
   if (!lastGenerated?.nodes?.length) return;
   const modal = document.querySelector('#qr-modal');
-  const select = document.querySelector('#qr-node');
+  const selection = document.querySelector('#qr-node');
+  const list = document.querySelector('#qr-node-list');
   const hosts = outputHosts(lastGenerated.config);
-  select.replaceChildren(...lastGenerated.nodes.flatMap((node, nodeIndex) => hosts.map((host, hostIndex) => {
-    const option = document.createElement('option'); option.value = `${nodeIndex}:${hostIndex}`; option.textContent = hosts.length > 1 ? `${node.name} · ${host}` : node.name; return option;
+  list.replaceChildren(...lastGenerated.nodes.flatMap((node, nodeIndex) => hosts.map((host, hostIndex) => {
+    const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'radio'); option.dataset.qrValue = `${nodeIndex}:${hostIndex}`;
+    option.textContent = hosts.length > 1 ? `${node.name} · ${host}` : node.name;
+    option.addEventListener('click', () => { selection.value = option.dataset.qrValue; list.querySelectorAll('[data-qr-value]').forEach(item => item.setAttribute('aria-checked', String(item === option))); drawQr(); });
+    return option;
   })));
+  selection.value = '0:0';
+  list.querySelector('[data-qr-value="0:0"]')?.setAttribute('aria-checked', 'true');
   modal.hidden = false;
   try { await loadQrLibrary(); drawQr(); }
   catch (error) { document.querySelector('#qr-stage').textContent = error.message; }
@@ -478,7 +504,6 @@ function drawQr() {
   new QRCode(stage, { text: uri, width: 260, height: 260, colorDark: '#101820', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
 }
 
-document.querySelector('#qr-node').addEventListener('change', drawQr);
 document.querySelector('#close-qr').addEventListener('click', () => { document.querySelector('#qr-modal').hidden = true; });
 document.querySelector('#qr-modal').addEventListener('click', event => { if (event.target.id === 'qr-modal') event.currentTarget.hidden = true; });
 document.querySelector('#download-qr').addEventListener('click', () => {
@@ -820,36 +845,43 @@ document.querySelector('#edt-load-proxy-library').addEventListener('click', asyn
       countryMap.get(code).push(row);
     }
     const countries = [...countryMap.keys()].sort();
-    const select = document.querySelector('#edt-proxy-country'); select.replaceChildren(new Option('选择国家/地区', ''));
-    for (const country of countries) {
-      const row = countryMap.get(country)[0];
-      const count = countryMap.get(country).length;
-      select.add(new Option(`${row?.country_emoji || ''} ${row?.country_cn || row?.country_en || country} · ${country} (${count})`, country));
-    }
-    document.querySelector('#edt-proxy-candidate').replaceChildren(new Option('先选择国家/地区', ''));
+    const countryList = document.querySelector('#edt-proxy-country-list');
+    countryList.replaceChildren(...countries.map(country => {
+      const row = countryMap.get(country)[0], count = countryMap.get(country).length;
+      const button = document.createElement('button'); button.type = 'button'; button.setAttribute('role', 'radio'); button.dataset.country = country;
+      button.textContent = `${row?.country_emoji || ''} ${row?.country_cn || row?.country_en || country} · ${country} (${count})`;
+      button.addEventListener('click', () => selectProxyCountry(country)); return button;
+    }));
+    document.querySelector('#edt-proxy-candidate-list').replaceChildren();
     status.textContent = `已载入 ${edtProxyLibrary.length} 个 ${type.toUpperCase()} 代理，分布于 ${countries.length} 个地区。`
       + (type === 'https' ? ' 当前 Worker 检测器尚未实现 HTTPS CONNECT 的代理端 TLS。' : '');
   } catch (error) { status.textContent = `公开列表加载失败：${error.message}`; }
 });
-document.querySelector('#edt-proxy-country').addEventListener('change', event => {
-  const country = event.currentTarget.value;
+function selectProxyCountry(country) {
+  document.querySelector('#edt-proxy-country').value = country;
+  document.querySelector('#edt-proxy-candidate').value = '';
+  document.querySelectorAll('#edt-proxy-country-list [data-country]').forEach(button => button.setAttribute('aria-checked', String(button.dataset.country === country)));
   const type = document.querySelector('#edt-proxy-library-type').value;
   document.querySelector('#edt-proxy-type').value = type;
   renderEdtProxyCandidates(country);
-});
+  syncChoiceGroup('edt-proxy-type');
+}
 function renderEdtProxyCandidates(country) {
   const type = document.querySelector('#edt-proxy-library-type').value;
-  const select = document.querySelector('#edt-proxy-candidate');
+  const list = document.querySelector('#edt-proxy-candidate-list');
   const rows = edtProxyLibrary.map((row, index) => ({ row, index, check: edtProxyChecks.get(`${type}:${row.proxy}`) }))
     .filter(item => String(item.row.country || 'ZZ') === country)
     .sort((a, b) => Number(Boolean(b.check?.success)) - Number(Boolean(a.check?.success))
       || Number(a.check?.responseTime ?? Infinity) - Number(b.check?.responseTime ?? Infinity));
-  select.replaceChildren(new Option(rows.length ? `${rows.length} 个代理 · 选择` : '本地区无节点', ''));
-  for (const { row, index, check } of rows) {
+  list.replaceChildren(...rows.map(({ row, index, check }) => {
     const state = check ? (check.success ? `✅ ${check.responseTime}ms · ${check.loc || ''}` : '❌ 不可用') : '未测速';
     const place = [row.city, row.asn && `AS${row.asn}`, row.asOrganization].filter(Boolean).join(' · ');
-    select.add(new Option(`${state} · ${place || country} · ${row.proxy}`, String(index)));
-  }
+    const button = document.createElement('button'); button.type = 'button'; button.setAttribute('role', 'radio'); button.dataset.candidate = String(index);
+    button.textContent = `${state} · ${place || country} · ${row.proxy}`;
+    button.setAttribute('aria-checked', String(document.querySelector('#edt-proxy-candidate').value === String(index)));
+    button.addEventListener('click', () => { document.querySelector('#edt-proxy-candidate').value = String(index); list.querySelectorAll('[data-candidate]').forEach(item => item.setAttribute('aria-checked', String(item === button))); updateProxyExitMapButton(); });
+    return button;
+  }));
   updateProxyExitMapButton();
 }
 function updateProxyExitMapButton() {
@@ -860,10 +892,10 @@ function updateProxyExitMapButton() {
   document.querySelector('#edt-map-proxy-exit').disabled = !check?.success || !check.ip;
 }
 document.querySelector('#edt-proxy-library-type').addEventListener('change', () => {
+  document.querySelector('#edt-proxy-candidate').value = '';
   document.querySelector('#edt-proxy-type').value = document.querySelector('#edt-proxy-library-type').value;
   renderEdtProxyCandidates(document.querySelector('#edt-proxy-country').value);
 });
-document.querySelector('#edt-proxy-candidate').addEventListener('change', updateProxyExitMapButton);
 document.querySelector('#edt-test-proxy-region').addEventListener('click', async () => {
   const type = document.querySelector('#edt-proxy-library-type').value;
   const country = document.querySelector('#edt-proxy-country').value;
@@ -890,8 +922,8 @@ document.querySelector('#edt-test-proxy-region').addEventListener('click', async
   renderEdtProxyCandidates(country);
   const good = candidates.map(row => edtProxyChecks.get(`${type}:${row.proxy}`)).filter(item => item?.success);
   status.textContent = `测速完成：${good.length}/${candidates.length} 个可用。已按延迟排序；单次最多检测 40 个。`;
-  const first = document.querySelector('#edt-proxy-candidate');
-  if (good.length) { const firstOption = [...first.options].find(option => option.value !== '' && edtProxyChecks.get(`${type}:${edtProxyLibrary[Number(option.value)].proxy}`)?.success); if (firstOption) first.value = firstOption.value; }
+  const first = document.querySelector('#edt-proxy-candidate-list [data-candidate]');
+  if (good.length && first) first.click();
   updateProxyExitMapButton();
 });
 document.querySelector('#edt-map-proxy-exit').addEventListener('click', () => {
